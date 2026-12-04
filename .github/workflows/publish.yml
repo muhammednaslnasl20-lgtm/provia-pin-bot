@@ -18,7 +18,7 @@ concurrency:
 jobs:
   create-and-publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -31,11 +31,14 @@ jobs:
       - name: Install dependencies
         run: pip install requests pillow
 
-      - name: Generate Pin artwork and SEO payload
+      - name: Validate Python generator
+        run: python -m py_compile pin_bot.py
+
+      - name: Generate Pin artwork and AI-directed SEO payload
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          GEMINI_API_KEY: \${{ secrets.GEMINI_API_KEY }}
+          GITHUB_REPOSITORY: \${{ github.repository }}
+          GITHUB_RUN_NUMBER: \${{ github.run_number }}
         run: python pin_bot.py
 
       - name: Commit and push Pin image
@@ -43,13 +46,13 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add pins/*.jpg
-          git commit -m "Add scheduled PROVIA Pinterest artwork" || echo "No image changes to commit"
+          git commit -m "Add scheduled PROVIA V3 Pinterest artwork" || echo "No image changes to commit"
           git pull --rebase origin main
           git push
 
       - name: Wait for public image and publish to Make webhook
         env:
-          MAKE_WEBHOOK_URL: ${{ secrets.MAKE_WEBHOOK_URL }}
+          MAKE_WEBHOOK_URL: \${{ secrets.MAKE_WEBHOOK_URL }}
         run: |
           python - <<'PY'
           import json, os, time, requests
@@ -73,7 +76,7 @@ jobs:
               raise SystemExit("MAKE_WEBHOOK_URL secret is missing.")
           response = requests.post(webhook, json=payload, timeout=30)
           response.raise_for_status()
-          print("Make webhook accepted the Pin payload.")
+          print("Make webhook accepted the V3 Pin payload.")
           PY
 
       - name: Append publishing and performance tracking row
@@ -87,12 +90,12 @@ jobs:
           path = Path("tracking/pin_performance.csv")
           path.parent.mkdir(parents=True, exist_ok=True)
           fields = ["published_at_utc", "github_run", "slot_utc", "board", "title",
-                    "long_tail_keyword", "angle", "product_url", "image_url",
-                    "webhook_accepted", "impressions", "saves", "pin_clicks",
-                    "outbound_clicks", "notes"]
+                    "long_tail_keyword", "angle", "design_id", "design_name",
+                    "creative_director", "product_url", "image_url", "webhook_accepted",
+                    "impressions", "saves", "pin_clicks", "outbound_clicks", "notes"]
           new_file = not path.exists()
           with path.open("a", newline="", encoding="utf-8") as f:
-              writer = csv.DictWriter(f, fieldnames=fields)
+              writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
               if new_file:
                   writer.writeheader()
               writer.writerow({
@@ -101,21 +104,24 @@ jobs:
                   "slot_utc": p.get("slot_utc", ""),
                   "board": p["board"], "title": p["title"],
                   "long_tail_keyword": p.get("long_tail_keyword", ""),
-                  "angle": p.get("angle", ""), "product_url": p["link"],
-                  "image_url": p["image_url"], "webhook_accepted": "yes",
-                  "impressions": "", "saves": "", "pin_clicks": "",
-                  "outbound_clicks": "", "notes": "Add Pinterest Analytics metrics when available"
+                  "angle": p.get("angle", ""), "design_id": p.get("design_id", ""),
+                  "design_name": p.get("design_name", ""),
+                  "creative_director": p.get("creative_director", ""),
+                  "product_url": p["link"], "image_url": p["image_url"],
+                  "webhook_accepted": "yes", "impressions": "", "saves": "",
+                  "pin_clicks": "", "outbound_clicks": "",
+                  "notes": "Pinterest Analytics metrics not yet connected"
               })
-          print("Added publishing log row; performance metric cells await Pinterest Analytics data.")
+          print("Added V3 publishing log row; Pinterest analytics cells await API data.")
           PY
         env:
-          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          GITHUB_RUN_NUMBER: \${{ github.run_number }}
 
       - name: Commit tracking log
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add tracking/pin_performance.csv
-          git commit -m "Log PROVIA Pin publishing data" || echo "No tracking changes"
+          git commit -m "Log PROVIA V3 Pin creative and publishing data" || echo "No tracking changes"
           git pull --rebase origin main
           git push
