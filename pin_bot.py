@@ -270,7 +270,9 @@ def ai_director(day_index, slot, seen):
         return None
     endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
     seen_text = ", ".join(seen[-80:])
-    prompt = f"""Act as PROVIA's Pinterest creative director and SEO strategist.
+    prompt = f"""Act as PROVIA's Pinterest creative director and SEO strategist for the INDIAN Pinterest market.
+Target audience: people in India who use English on Pinterest, especially Indian students, college students, early-career professionals, and busy adults. Use natural Indian English, familiar Indian daily-life contexts (study sessions, exam preparation, commuting, family routines, work breaks, late-night phone use), and practical Android-first examples where relevant; include iPhone examples when appropriate. Do not assume every Indian user has the same device, income, language, or lifestyle. Avoid US-centric wording, examples, slang, seasons, and cultural references.
+SEO geography: prioritize search intent relevant to India. Use "India" or "in India" in a keyword/title only when it sounds like a genuine search phrase; do not awkwardly stuff the country name into every Pin. Prefer specific long-tail phrases Indian users might search, such as screen time tips for students, reduce phone distractions while studying, Android Digital Wellbeing settings, and stop scrolling at night.
 Brand/product: PROVIA — The 7-Day Scroll Reset. It is a practical, non-medical digital habit guide with 10 chapters, a 7-day guided process, 7 worksheets, 5 bonus tools, and Android Digital Wellbeing/iPhone Screen Time & Focus walkthroughs.
 Create ONE new Pin concept for schedule slot {slot + 1} on day index {day_index}.
 Choose exactly one design_id from 0 to 11. The designs are: 0 framed editorial, 1 split color, 2 oversized type, 3 checklist card, 4 number led, 5 magazine cover, 6 step timeline, 7 quote panel, 8 modular cards, 9 spotlight, 10 minimal grid, 11 bold poster.
@@ -279,7 +281,7 @@ Avoid these previously used long-tail keywords and near-duplicate topics: {seen_
 Choose a specific, useful Pinterest search intent with a natural long-tail keyword. You may invent a fresh angle within digital wellbeing, reducing mindless scrolling, phone boundaries, screen time habits, focus-friendly phone settings, app habits, or a 7-day reset.
 Do not make medical/mental-health claims, promise outcomes, use fear, imply apps must be deleted, or invent guide features.
 Return JSON only with keys: angle (short), keyword (natural long-tail phrase), supporting (2-6 words), headline (max 9 words), board (exact board name), design_id (integer 0-11), title (max 100 chars), description (max 490 chars).
-SEO: title and description must naturally include the keyword or close variant, answer the search intent, explain a realistic benefit, and include a gentle CTA. Use up to 3 relevant hashtags. No price."""
+SEO: title and description must naturally include the keyword or close variant, answer the Indian search intent, explain a realistic benefit, and include a gentle CTA. Use up to 3 relevant hashtags; use India-specific hashtags only when genuinely relevant. No price."""
     try:
         response = requests.post(
             endpoint, params={"key": key},
@@ -354,6 +356,7 @@ def main():
         "title": title, "description": description, "link": product_url,
         "image_url": f"https://raw.githubusercontent.com/{repo}/main/pins/{filename}",
         "board": board_name, "long_tail_keyword": keyword, "angle": angle,
+        "target_market": "India", "audience_language": "English (Indian audience)",
         "design_id": design_id, "design_name": DESIGNS[design_id],
         "creative_director": director, "slot_utc": slot
     }
