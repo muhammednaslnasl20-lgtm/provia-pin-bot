@@ -91,7 +91,7 @@ jobs:
           path.parent.mkdir(parents=True, exist_ok=True)
           fields = ["published_at_utc", "github_run", "slot_utc", "board", "title",
                     "long_tail_keyword", "angle", "design_id", "design_name",
-                    "creative_director", "product_url", "image_url", "webhook_accepted",
+                    "creative_director", "target_market", "audience_language", "product_url", "image_url", "webhook_accepted",
                     "impressions", "saves", "pin_clicks", "outbound_clicks", "notes"]
           new_file = not path.exists()
           with path.open("a", newline="", encoding="utf-8") as f:
@@ -107,6 +107,8 @@ jobs:
                   "angle": p.get("angle", ""), "design_id": p.get("design_id", ""),
                   "design_name": p.get("design_name", ""),
                   "creative_director": p.get("creative_director", ""),
+                  "target_market": p.get("target_market", "India"),
+                  "audience_language": p.get("audience_language", "English (Indian audience)"),
                   "product_url": p["link"], "image_url": p["image_url"],
                   "webhook_accepted": "yes", "impressions": "", "saves": "",
                   "pin_clicks": "", "outbound_clicks": "",
