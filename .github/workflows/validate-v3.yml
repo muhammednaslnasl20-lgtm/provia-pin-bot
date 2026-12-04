@@ -1,0 +1,59 @@
+name: PROVIA V3 Validation
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pin_bot.py"
+      - ".github/workflows/publish.yml"
+      - ".github/workflows/validate-v3.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-generator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install requests pillow
+
+      - name: Compile generator
+        run: python -m py_compile pin_bot.py
+
+      - name: Render a safe offline test Pin
+        env:
+          GEMINI_API_KEY: ""
+          GITHUB_REPOSITORY: \${{ github.repository }}
+          GITHUB_RUN_NUMBER: "validation"
+        run: |
+          python pin_bot.py
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from PIL import Image
+          payload = json.loads(Path("pin_payload.json").read_text(encoding="utf-8"))
+          image_path = next(Path("pins").glob("*.jpg"))
+          with Image.open(image_path) as im:
+              assert im.size == (1000, 1500), im.size
+              assert im.format == "JPEG", im.format
+          assert payload["board"] in [
+              "Digital Detox & Screen Time Reset",
+              "Dopamine Detox & Focus Habits",
+              "Mindful Productivity & Self Care",
+          ]
+          assert 0 <= int(payload["design_id"]) <= 11
+          assert payload["image_url"].endswith(image_path.name)
+          assert payload["title"] and payload["description"] and payload["long_tail_keyword"]
+          print("V3 offline validation passed:", payload["design_name"], payload["board"])
+          PY
