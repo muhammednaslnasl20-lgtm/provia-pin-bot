@@ -1,0 +1,74 @@
+name: PROVIA Pinterest Publisher
+
+on:
+  schedule:
+    - cron: "30 8 * * *"
+    - cron: "30 15 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: provia-pinterest-publisher
+  cancel-in-progress: false
+
+jobs:
+  create-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install requests pillow
+
+      - name: Generate Pin artwork and payload
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+        run: python pin_bot.py
+
+      - name: Commit and push Pin image
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pins/*.jpg
+          git commit -m "Add scheduled PROVIA Pinterest artwork" || echo "No image changes to commit"
+          git push
+
+      - name: Wait for public image and publish to Make webhook
+        env:
+          MAKE_WEBHOOK_URL: ${{ secrets.MAKE_WEBHOOK_URL }}
+        run: |
+          python - <<'PY'
+          import json, os, sys, time, requests
+          with open("pin_payload.json", encoding="utf-8") as f:
+              payload = json.load(f)
+          image_url = payload["image_url"]
+          ready = False
+          for attempt in range(12):
+              try:
+                  response = requests.get(image_url, timeout=15)
+                  if response.status_code == 200 and response.headers.get("content-type", "").startswith("image/"):
+                      ready = True
+                      break
+              except requests.RequestException:
+                  pass
+              time.sleep(5)
+          if not ready:
+              raise SystemExit("The committed image is not publicly available yet; webhook was not called.")
+          webhook = os.environ.get("MAKE_WEBHOOK_URL", "").strip()
+          if not webhook:
+              raise SystemExit("MAKE_WEBHOOK_URL secret is missing.")
+          response = requests.post(webhook, json=payload, timeout=30)
+          response.raise_for_status()
+          print("Make webhook accepted the Pin payload.")
+          PY
