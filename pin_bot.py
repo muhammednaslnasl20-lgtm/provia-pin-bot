@@ -86,29 +86,79 @@ def wrap_lines(draw, text, fnt, max_width):
         lines.append(line)
     return lines
 
-def make_pin(path, title, angle, serial):
+def make_pin(path, title, angle, serial, style):
     width, height = 1000, 1500
-    im = Image.new("RGB", (width, height), BRAND["navy"])
-    d = ImageDraw.Draw(im)
-    d.rounded_rectangle((55, 55, 945, 1445), radius=48, fill=BRAND["ice"])
-    d.rounded_rectangle((95, 95, 905, 1405), radius=36, fill=BRAND["navy"])
-    d.ellipse((690, 110, 1040, 460), fill=BRAND["blue"])
-    d.ellipse((-130, 1040, 250, 1420), fill="#183766")
-    d.rounded_rectangle((120, 150, 430, 220), radius=28, fill=BRAND["blue"])
-    d.text((150, 166), "PROVIA  /  7-DAY RESET", font=font(25, True), fill=BRAND["white"])
-    d.text((120, 330), "THE SCROLL", font=font(68, True), fill=BRAND["ice"])
-    d.text((120, 415), "RESET", font=font(112, True), fill=BRAND["white"])
-    d.rounded_rectangle((120, 570, 880, 585), radius=7, fill=BRAND["blue"])
     headline = title if len(title) <= 58 else title[:55].rsplit(" ", 1)[0] + "…"
-    lines = wrap_lines(d, headline, font(47, True), 730)
-    y = 650
-    for line in lines[:4]:
-        d.text((120, y), line, font=font(47, True), fill=BRAND["ice"])
-        y += 65
-    d.text((120, 1010), "WITHOUT DELETING YOUR APPS", font=font(27, True), fill="#AFC8FF")
-    d.rounded_rectangle((120, 1110, 520, 1200), radius=28, fill=BRAND["blue"])
-    d.text((158, 1135), "EXPLORE THE GUIDE", font=font(25, True), fill=BRAND["white"])
-    d.text((120, 1295), "Small steps. More intentional screen time.", font=font(25), fill=BRAND["ice"])
+    navy, blue, ice, white = BRAND["navy"], BRAND["blue"], BRAND["ice"], BRAND["white"]
+    im = Image.new("RGB", (width, height), navy)
+    d = ImageDraw.Draw(im)
+
+    if style == 0:
+        # Editorial cover layout
+        d.rectangle((0, 0, 1000, 1500), fill=navy)
+        d.ellipse((650, 70, 1120, 540), fill=blue)
+        d.rounded_rectangle((55, 55, 945, 1445), radius=42, outline=ice, width=5)
+        d.text((115, 130), "PROVIA  /  7-DAY RESET", font=font(27, True), fill=white)
+        d.text((115, 330), "THE SCROLL", font=font(67, True), fill=ice)
+        d.text((115, 410), "RESET", font=font(116, True), fill=white)
+        y, color = 630, ice
+        for line in wrap_lines(d, headline, font(45, True), 740)[:4]:
+            d.text((115, y), line, font=font(45, True), fill=color); y += 62
+        d.rounded_rectangle((115, 1110, 540, 1200), radius=25, fill=blue)
+        d.text((150, 1135), "EXPLORE THE GUIDE", font=font(25, True), fill=white)
+
+    elif style == 1:
+        # Split-panel with phone illustration
+        d.rectangle((0, 0, 1000, 690), fill=ice)
+        d.rectangle((0, 690, 1000, 1500), fill=blue)
+        d.text((85, 95), "PROVIA  /  DIGITAL WELLBEING", font=font(25, True), fill=navy)
+        y = 220
+        for line in wrap_lines(d, headline, font(54, True), 820)[:5]:
+            d.text((85, y), line, font=font(54, True), fill=navy); y += 70
+        d.rounded_rectangle((350, 780, 650, 1260), radius=48, fill=navy, outline=white, width=8)
+        d.rounded_rectangle((380, 835, 620, 1180), radius=25, fill=ice)
+        d.text((410, 875), "SCREEN", font=font(23, True), fill=navy)
+        d.text((410, 920), "TIME", font=font(42, True), fill=blue)
+        for yy, ww in [(1010, 155), (1060, 105), (1110, 180)]:
+            d.rounded_rectangle((410, yy, 410+ww, yy+16), radius=8, fill=blue)
+        d.text((100, 1330), "A PRACTICAL 7-DAY RESET", font=font(30, True), fill=white)
+
+    elif style == 2:
+        # Bold typographic poster with numbered steps
+        d.rectangle((0, 0, 1000, 1500), fill=ice)
+        d.rectangle((0, 0, 1000, 260), fill=navy)
+        d.text((85, 95), "PROVIA  /  THE 7-DAY SCROLL RESET", font=font(26, True), fill=white)
+        d.text((80, 330), "LESS", font=font(112, True), fill=blue)
+        d.text((80, 455), "MINDLESS", font=font(82, True), fill=navy)
+        d.text((80, 555), "SCROLLING.", font=font(82, True), fill=navy)
+        d.rounded_rectangle((80, 710, 920, 1030), radius=35, fill=navy)
+        y = 770
+        for line in wrap_lines(d, headline, font(43, True), 730)[:4]:
+            d.text((125, y), line, font=font(43, True), fill=white); y += 58
+        for i, label in enumerate(["NOTICE", "REDESIGN", "REVIEW"]):
+            x = 80 + i*290
+            d.ellipse((x, 1120, x+78, 1198), fill=blue)
+            d.text((x+22, 1136), str(i+1), font=font(34, True), fill=white)
+            d.text((x, 1225), label, font=font(23, True), fill=navy)
+        d.text((80, 1360), "WITHOUT DELETING YOUR APPS", font=font(25, True), fill=blue)
+
+    else:
+        # Worksheet / checklist-inspired layout
+        d.rectangle((0, 0, 1000, 1500), fill=navy)
+        d.rounded_rectangle((75, 75, 925, 1425), radius=38, fill=white)
+        d.text((125, 135), "PROVIA  /  YOUR PHONE RESET PLAN", font=font(24, True), fill=blue)
+        d.text((125, 270), "A FRESH", font=font(77, True), fill=navy)
+        d.text((125, 360), "START", font=font(110, True), fill=blue)
+        y = 535
+        for line in wrap_lines(d, headline, font(40, True), 730)[:4]:
+            d.text((125, y), line, font=font(40, True), fill=navy); y += 57
+        for i, label in enumerate(["Notice your habits", "Set simple boundaries", "Review your progress"]):
+            yy = 870 + i*105
+            d.rounded_rectangle((130, yy, 195, yy+65), radius=12, outline=blue, width=5)
+            d.text((225, yy+12), label, font=font(27, True), fill=navy)
+        d.rounded_rectangle((125, 1250, 570, 1330), radius=24, fill=blue)
+        d.text((160, 1272), "EXPLORE PROVIA", font=font(27, True), fill=white)
+
     im.save(path, "JPEG", quality=92, optimize=True)
 
 def main():
@@ -125,7 +175,7 @@ def main():
     filename = f"provia-{now.strftime('%Y%m%d-%H%M')}-{run_no}.jpg"
     out = Path("pins") / filename
     out.parent.mkdir(parents=True, exist_ok=True)
-    make_pin(out, title, angle, run_no)
+    slot = 0 if now.hour < 12 else 1\n    style = (now.timetuple().tm_yday + slot) % 4\n    make_pin(out, title, angle, run_no, style)
     repo = os.environ.get("GITHUB_REPOSITORY", "muhammednaslnasl20-lgtm/provia-pin-bot")
     payload = {
         "title": title,
