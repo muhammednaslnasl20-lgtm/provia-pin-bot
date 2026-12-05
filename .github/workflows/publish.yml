@@ -1,6 +1,10 @@
 name: PROVIA Pinterest Publisher
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/publish.yml"
   schedule:
     - cron: "30 3 * * *"
     - cron: "30 7 * * *"
