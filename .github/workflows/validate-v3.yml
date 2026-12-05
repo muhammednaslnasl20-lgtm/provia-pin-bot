@@ -38,7 +38,7 @@ jobs:
       - name: Generate an offline sample payload
         env:
           GEMINI_API_KEY: ""
-          ${{ github.repository }}SITORY: ${{ github.repository }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_RUN_NUMBER: "validation"
         run: python pin_bot.py
 
