@@ -24,16 +24,26 @@ jobs:
           python-version: "3.11"
       - name: Install dependencies
         run: pip install --disable-pip-version-check requests pillow
-      - name: Call Gemini without publishing a Pin
+      - name: Generate and render a Gemini-directed layout (no publishing)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           python - <<'PY'
+          import json
+          from pathlib import Path
+          from PIL import Image
           import pin_bot
+
           result = pin_bot.ai_director(0, 0, [], [])
           if result is None:
               raise SystemExit("Gemini diagnostic failed; inspect the HTTP status/detail printed above.")
-          print("Gemini diagnostic passed.")
+          output = Path("gemini-diagnostic.jpg")
+          pin_bot.render_pin(output, result["design"])
+          with Image.open(output) as image:
+              assert image.size == (1000, 1500), image.size
+              assert image.format == "JPEG", image.format
+              image.verify()
+          print("Gemini API and AI-composed renderer passed.")
           print("Selected board:", result.get("board"))
           print("Dynamic design:", result.get("design_name"))
           print("Design signature:", result.get("design_signature"))
