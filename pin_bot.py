@@ -293,17 +293,23 @@ SEO: title and description must naturally include the keyword or close variant, 
         raw = response.json()["candidates"][0]["content"]["parts"][0]["text"]
         data = json.loads(raw)
         required = ["angle", "keyword", "supporting", "headline", "board", "design_id", "title", "description"]
-        if any(not str(data.get(k, "")).strip() for k in required):
+        missing = [k for k in required if not str(data.get(k, "")).strip()]
+        if missing:
+            print(f"Gemini response missing required fields: {missing}")
             return None
         data["design_id"] = int(data["design_id"])
         if data["design_id"] not in range(12) or data["board"] not in BOARDS:
+            print(f"Gemini response has invalid board/design: board={data['board']!r}, design_id={data['design_id']!r}")
             return None
         if len(data["title"]) > 100 or len(data["description"]) > 490:
+            print(f"Gemini response exceeds Pinterest limits: title={len(data['title'])}, description={len(data['description'])}")
             return None
         if data["keyword"].lower() in seen[-80:]:
+            print("Gemini response repeated a recent keyword.")
             return None
         if not any(term in (data["keyword"] + " " + data["angle"]).lower()
                    for term in ["phone", "scroll", "screen", "digital", "app", "notification", "focus"]):
+            print("Gemini response failed the phone/focus relevance check.")
             return None
         return data
     except requests.HTTPError as exc:
