@@ -169,7 +169,7 @@ jobs:
         if: env.PUBLISH_ENABLED == 'true'
         env:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
-          ${{ github.run_id }}: ${{ github.run_id }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
         run: |
           python - <<'PY'
           import csv, json, os
