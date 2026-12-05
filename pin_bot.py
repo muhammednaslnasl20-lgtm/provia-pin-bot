@@ -301,8 +301,8 @@ def render_pin(path, design):
                                   el["color"], min(el["font_size"], 36), el["bold"], "center", 3)
         else:
             role = el.get("role", "body")
-            fit_and_draw_text(d, el.get("text", ""), (x,y,ew,eh), el["color"],
-                              el["font_size"], el["bold"], el["align"],
+            fit_and_draw_text(d, el.get("text", ""), (x,y,ew,eh), el.get("color", p["ink"]),
+                              el.get("font_size", 32), el.get("bold", False), el.get("align", "left"),
                               5 if role == "headline" else 4)
     im.save(path, "JPEG", quality=94, optimize=True)
 
