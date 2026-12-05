@@ -14,25 +14,28 @@ permissions:
 jobs:
   diagnose-gemini:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.11"
       - name: Install dependencies
-        run: pip install requests pillow
+        run: pip install --disable-pip-version-check requests pillow
       - name: Call Gemini without publishing a Pin
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           python - <<'PY'
           import pin_bot
-          result = pin_bot.ai_director(0, 0, [])
+          result = pin_bot.ai_director(0, 0, [], [])
           if result is None:
               raise SystemExit("Gemini diagnostic failed; inspect the HTTP status/detail printed above.")
-          print("Gemini diagnostic passed. AI returned valid creative JSON.")
+          print("Gemini diagnostic passed.")
           print("Selected board:", result.get("board"))
-          print("Selected design_id:", result.get("design_id"))
+          print("Dynamic design:", result.get("design_name"))
+          print("Design signature:", result.get("design_signature"))
+          print("Layout elements:", len(result.get("design", {}).get("elements", [])))
           PY
