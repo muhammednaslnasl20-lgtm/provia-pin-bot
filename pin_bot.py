@@ -306,8 +306,16 @@ SEO: title and description must naturally include the keyword or close variant, 
                    for term in ["phone", "scroll", "screen", "digital", "app", "notification", "focus"]):
             return None
         return data
+    except requests.HTTPError as exc:
+        status = exc.response.status_code if exc.response is not None else "unknown"
+        try:
+            detail = exc.response.json().get("error", {}).get("message", "") if exc.response is not None else ""
+        except Exception:
+            detail = ""
+        print(f"Gemini API HTTP error: status={status}; detail={detail[:500]}")
+        return None
     except Exception as exc:
-        print(f"AI creative director unavailable; using safe rotation ({type(exc).__name__}).")
+        print(f"AI creative director unavailable; using safe rotation ({type(exc).__name__}: {str(exc)[:300]}).")
         return None
 
 def main():
