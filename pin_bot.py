@@ -288,11 +288,12 @@ def render_pin(path, design):
             if shape == "line":
                 d.line((x, y+eh//2, x+ew, y+eh//2), fill=el["fill"], width=el["width"])
             elif shape in {"circle", "ellipse"}:
-                d.ellipse(box, fill=el["fill"], outline=el["outline"], width=el["width"])
+                d.ellipse(box, fill=el["fill"], outline=el.get("outline", el["fill"]), width=el.get("width", 6))
             elif shape == "roundrect":
-                d.rounded_rectangle(box, radius=el["radius"], fill=el["fill"], outline=el["outline"], width=el["width"])
+                d.rounded_rectangle(box, radius=el.get("radius", 28), fill=el["fill"],
+                                    outline=el.get("outline", el["fill"]), width=el.get("width", 6))
             else:
-                d.rectangle(box, fill=el["fill"], outline=el["outline"], width=el["width"])
+                d.rectangle(box, fill=el["fill"], outline=el.get("outline", el["fill"]), width=el.get("width", 6))
         elif kind in {"card", "pill"}:
             d.rounded_rectangle(box, radius=el["radius"] if kind == "card" else min(80, eh//2), fill=el["fill"])
             if el.get("text"):
