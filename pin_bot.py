@@ -268,7 +268,7 @@ def ai_director(day_index, slot, seen):
     key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not key:
         return None
-    endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+    endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
     seen_text = ", ".join(seen[-80:])
     prompt = f"""Act as PROVIA's Pinterest creative director and SEO strategist for the INDIAN Pinterest market.
 Target audience: people in India who use English on Pinterest, especially Indian students, college students, early-career professionals, and busy adults. Use natural Indian English, familiar Indian daily-life contexts (study sessions, exam preparation, commuting, family routines, work breaks, late-night phone use), and practical Android-first examples where relevant; include iPhone examples when appropriate. Do not assume every Indian user has the same device, income, language, or lifestyle. Avoid US-centric wording, examples, slang, seasons, and cultural references.
