@@ -5,6 +5,7 @@ import os
 import random
 import re
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlencode
@@ -389,13 +390,30 @@ design must contain palette {{"background":"#RRGGBB","ink":"#RRGGBB","accent":"#
 Each element: type ("shape","text","card","pill"), x/y/w/h as normalized 0..1 box coordinates, fill/color as hex; text items also have role ("eyebrow","headline","subhead","body","cta"), text, font_size (18..110), bold, align. Shapes also have shape ("circle","ellipse","rect","roundrect","line") and optional width/radius. Put decorative shapes first, then brand label, headline, supporting text and a small CTA. Keep all text boxes inside the canvas, don't overlap text, and reserve a little space near the bottom. Ensure there is one clear headline and legible contrast.
 SEO: title and description should naturally use the long-tail keyword or close variant, explain a realistic benefit, and use a gentle CTA. Up to 3 relevant hashtags. No price."""
     try:
-        response = requests.post(
-            endpoint, params={"key": key},
-            json={"contents":[{"parts":[{"text":prompt}]}],
-                  "generationConfig":{"temperature":0.95,"responseMimeType":"application/json"}},
-            timeout=45,
-        )
-        response.raise_for_status()
+        response = None
+        for attempt in range(3):
+            try:
+                response = requests.post(
+                    endpoint, params={"key": key},
+                    json={"contents":[{"parts":[{"text":prompt}]}],
+                          "generationConfig":{"temperature":0.95,"responseMimeType":"application/json"}},
+                    timeout=45,
+                )
+                if response.status_code in {429, 500, 502, 503, 504} and attempt < 2:
+                    wait = 2 ** (attempt + 1)
+                    print(f"Gemini temporary HTTP {response.status_code}; retrying in {wait}s.")
+                    time.sleep(wait)
+                    continue
+                response.raise_for_status()
+                break
+            except requests.RequestException as exc:
+                if isinstance(exc, requests.HTTPError) or attempt >= 2:
+                    raise
+                wait = 2 ** (attempt + 1)
+                print(f"Gemini connection issue ({type(exc).__name__}); retrying in {wait}s.")
+                time.sleep(wait)
+        if response is None:
+            raise RuntimeError("Gemini request did not return a response")
         raw = response.json()["candidates"][0]["content"]["parts"][0]["text"]
         if not isinstance(raw, str):
             raise ValueError("Gemini returned no text")
@@ -514,15 +532,18 @@ def main():
 def self_test():
     out_dir = Path("test-output")
     out_dir.mkdir(exist_ok=True)
+    signatures = set()
     for seed in range(8):
         design = fallback_design(f"Make one small change to your phone habits {seed+1}",
                                  "Notice the trigger. Choose a practical next step.", seed+100)
+        signatures.add(design_signature(design))
         target = out_dir / f"v4-self-test-{seed+1}.jpg"
         render_pin(target, design)
         with Image.open(target) as im:
             assert im.size == (1000, 1500), im.size
             assert im.format == "JPEG", im.format
             im.verify()
+    assert len(signatures) == 8, f"Expected 8 distinct compositions, got {len(signatures)}"
     print("PROVIA V4 self-test passed: 8 distinct generated layouts rendered and verified.")
 
 if __name__ == "__main__":
