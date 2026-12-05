@@ -34,7 +34,7 @@ jobs:
       - name: Render a safe offline test Pin
         env:
           GEMINI_API_KEY: ""
-          GITHUB_REPOSITORY: \${{ github.repository }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_RUN_NUMBER: "validation"
         run: |
           python pin_bot.py
@@ -43,7 +43,8 @@ jobs:
           from pathlib import Path
           from PIL import Image
           payload = json.loads(Path("pin_payload.json").read_text(encoding="utf-8"))
-          image_path = next(Path("pins").glob("*.jpg"))
+          image_path = Path("pins") / payload["image_url"].rsplit("/", 1)[-1]
+          assert image_path.is_file(), image_path
           with Image.open(image_path) as im:
               assert im.size == (1000, 1500), im.size
               assert im.format == "JPEG", im.format
@@ -55,5 +56,6 @@ jobs:
           assert 0 <= int(payload["design_id"]) <= 11
           assert payload["image_url"].endswith(image_path.name)
           assert payload["title"] and payload["description"] and payload["long_tail_keyword"]
+          assert payload.get("target_market") == "India"
           print("V3 offline validation passed:", payload["design_name"], payload["board"])
           PY
