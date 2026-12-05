@@ -1,7 +1,10 @@
 import csv
+import hashlib
 import json
 import os
+import random
 import re
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlencode
@@ -80,11 +83,16 @@ IDEAS = [
     ("Review your digital habits monthly", "monthly digital wellbeing review checklist and prompts", "monthly digital wellbeing review"),
 ]
 
-DESIGNS = [
-    "framed_editorial", "split_color", "oversized_type", "checklist_card",
-    "number_led", "magazine_cover", "step_timeline", "quote_panel",
-    "modular_cards", "spotlight", "minimal_grid", "bold_poster",
+
+PALETTES = [
+    {"background":"#0B1D3A","ink":"#FFFFFF","accent":"#2E6BFF","surface":"#17345F","muted":"#BFD0EA"},
+    {"background":"#EEF3FB","ink":"#0B1D3A","accent":"#2E6BFF","surface":"#FFFFFF","muted":"#526783"},
+    {"background":"#102A43","ink":"#F7FAFF","accent":"#31B7A5","surface":"#1D4663","muted":"#B8D5DF"},
+    {"background":"#F4EFE7","ink":"#1E2A36","accent":"#D65A45","surface":"#FFFFFF","muted":"#66727D"},
+    {"background":"#19243A","ink":"#F8FAFF","accent":"#E9B949","surface":"#293A59","muted":"#D0D8E5"},
+    {"background":"#EAF4F4","ink":"#173B3A","accent":"#278B83","surface":"#FFFFFF","muted":"#587C79"},
 ]
+
 
 def font(size, bold=False):
     paths = [
@@ -118,143 +126,238 @@ def draw_wrapped(draw, text, x, y, fnt, fill, width, limit=5, leading=1.22):
         y += step
     return y
 
-def make_pin(path, headline, supporting, design_id, keyword):
+
+def clean_hex(value, default):
+    value = str(value or "").strip()
+    return value if re.fullmatch(r"#[0-9a-fA-F]{6}", value) else default
+
+def normalize_design(raw, headline, supporting):
+    if not isinstance(raw, dict):
+        raise ValueError("design must be an object")
+    base = PALETTES[0]
+    p = raw.get("palette") if isinstance(raw.get("palette"), dict) else {}
+    palette = {
+        "background": clean_hex(p.get("background"), base["background"]),
+        "ink": clean_hex(p.get("ink"), base["ink"]),
+        "accent": clean_hex(p.get("accent"), base["accent"]),
+        "surface": clean_hex(p.get("surface"), base["surface"]),
+        "muted": clean_hex(p.get("muted"), base["muted"]),
+    }
+    style = str(raw.get("background_style", "solid")).lower()
+    if style not in {"solid", "gradient", "split"}:
+        style = "solid"
+    axis = "horizontal" if str(raw.get("split_axis", "vertical")).lower() == "horizontal" else "vertical"
+    try:
+        split_at = max(0.3, min(0.7, float(raw.get("split_at", 0.52))))
+    except (TypeError, ValueError):
+        split_at = 0.52
+
+    allowed = {"text", "shape", "card", "pill"}
+    elements = []
+    source = raw.get("elements", [])
+    if not isinstance(source, list):
+        source = []
+    for item in source[:16]:
+        if not isinstance(item, dict) or item.get("type") not in allowed:
+            continue
+        try:
+            x = max(0.02, min(0.94, float(item.get("x", 0.08))))
+            y = max(0.02, min(0.94, float(item.get("y", 0.1))))
+            w = max(0.04, min(0.94 - x, float(item.get("w", 0.84))))
+            h = max(0.025, min(0.94 - y, float(item.get("h", 0.08))))
+        except (TypeError, ValueError):
+            continue
+        el = {"type": item["type"], "x": x, "y": y, "w": w, "h": h,
+              "fill": clean_hex(item.get("fill"), palette["surface"]),
+              "color": clean_hex(item.get("color"), palette["ink"]),
+              "radius": max(0, min(70, int(item.get("radius", 28) or 28)))}
+        if el["type"] == "shape":
+            shape = str(item.get("shape", "circle")).lower()
+            el["shape"] = shape if shape in {"circle", "ellipse", "rect", "roundrect", "line"} else "circle"
+            el["outline"] = clean_hex(item.get("outline"), el["fill"])
+            el["width"] = max(1, min(30, int(item.get("width", 6) or 6)))
+        else:
+            el["text"] = str(item.get("text", "")).strip()[:180]
+            el["role"] = str(item.get("role", "body")).lower()
+            el["font_size"] = max(16, min(118, int(item.get("font_size", 34) or 34)))
+            el["bold"] = bool(item.get("bold", el["role"] in {"headline", "eyebrow", "cta", "number"}))
+            el["align"] = item.get("align") if item.get("align") in {"left", "center", "right"} else "left"
+        elements.append(el)
+
+    if not any(e.get("type") == "text" and e.get("role") == "eyebrow" for e in elements):
+        elements.insert(0, {"type":"text","role":"eyebrow","text":"PROVIA  /  THE 7-DAY SCROLL RESET",
+                            "x":0.08,"y":0.055,"w":0.84,"h":0.045,"font_size":20,
+                            "bold":True,"color":palette["accent"],"fill":palette["surface"],"align":"left","radius":0})
+    if not any(e.get("type") == "text" and e.get("role") == "headline" for e in elements):
+        elements.append({"type":"text","role":"headline","text":headline,
+                         "x":0.08,"y":0.22,"w":0.84,"h":0.27,"font_size":72,
+                         "bold":True,"color":palette["ink"],"fill":palette["surface"],"align":"left","radius":0})
+    if not any(e.get("type") == "text" and e.get("role") in {"cta", "subhead", "body"} for e in elements):
+        elements.append({"type":"text","role":"body","text":supporting,
+                         "x":0.08,"y":0.77,"w":0.84,"h":0.09,"font_size":28,
+                         "bold":False,"color":palette["muted"],"fill":palette["surface"],"align":"left","radius":0})
+    name = re.sub(r"\s+", " ", str(raw.get("design_name", "AI-composed editorial layout"))).strip()[:70]
+    return {"palette":palette,"background_style":style,"split_axis":axis,
+            "split_at":split_at,"elements":elements,"design_name":name or "AI-composed editorial layout"}
+
+def fit_and_draw_text(draw, text, box, color, base_size, bold=False, align="left", max_lines=6):
+    x, y, w, h = box
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not text:
+        return
+    chosen = None
+    chosen_lines = []
+    for size in range(int(base_size), 15, -2):
+        fnt = font(size, bold)
+        lines, line = [], ""
+        for word in text.split():
+            candidate = (line + " " + word).strip()
+            if draw.textbbox((0, 0), candidate, font=fnt)[2] <= w:
+                line = candidate
+            else:
+                if line:
+                    lines.append(line)
+                if draw.textbbox((0, 0), word, font=fnt)[2] > w:
+                    parts, part = [], ""
+                    for ch in word:
+                        trial = part + ch
+                        if draw.textbbox((0, 0), trial, font=fnt)[2] <= w:
+                            part = trial
+                        else:
+                            if part: parts.append(part)
+                            part = ch
+                    if part: parts.append(part)
+                    lines.extend(parts[:-1])
+                    line = parts[-1] if parts else ""
+                else:
+                    line = word
+        if line:
+            lines.append(line)
+        line_h = int(size * 1.18)
+        if len(lines) <= max_lines and len(lines) * line_h <= h:
+            chosen, chosen_lines = fnt, lines
+            break
+    if chosen is None:
+        chosen = font(16, bold)
+        chosen_lines = []
+        line = ""
+        for word in text.split():
+            trial = (line + " " + word).strip()
+            if draw.textbbox((0, 0), trial, font=chosen)[2] <= w:
+                line = trial
+            else:
+                if line: chosen_lines.append(line)
+                line = word
+        if line: chosen_lines.append(line)
+        chosen_lines = chosen_lines[:max_lines]
+    line_h = int(chosen.size * 1.18)
+    yy = y
+    for line in chosen_lines:
+        width = draw.textbbox((0, 0), line, font=chosen)[2]
+        xx = x if align == "left" else (x + (w - width) / 2 if align == "center" else x + w - width)
+        draw.text((int(xx), int(yy)), line, font=chosen, fill=color)
+        yy += line_h
+
+def render_pin(path, design):
     w, h = 1000, 1500
-    navy, blue, ice, white = BRAND["navy"], BRAND["blue"], BRAND["ice"], BRAND["white"]
-    im = Image.new("RGB", (w, h), navy)
+    p = design["palette"]
+    bg, surface = p["background"], p["surface"]
+    im = Image.new("RGB", (w, h), bg)
     d = ImageDraw.Draw(im)
-    idx = design_id % len(DESIGNS)
-    label = "PROVIA  /  THE 7-DAY SCROLL RESET"
-    small = str(supporting).replace("-", " ").upper()[:68]
+    if design["background_style"] == "gradient":
+        top = tuple(int(bg[i:i+2], 16) for i in (1, 3, 5))
+        bottom = tuple(int(surface[i:i+2], 16) for i in (1, 3, 5))
+        for yy in range(h):
+            t = yy / max(1, h - 1)
+            col = tuple(int(top[j] * (1-t) + bottom[j] * t) for j in range(3))
+            d.line((0, yy, w, yy), fill=col)
+    elif design["background_style"] == "split":
+        cut = int((w if design["split_axis"] == "vertical" else h) * design["split_at"])
+        if design["split_axis"] == "vertical":
+            d.rectangle((cut, 0, w, h), fill=surface)
+        else:
+            d.rectangle((0, cut, w, h), fill=surface)
 
-    if idx == 0:  # Framed editorial
-        d.ellipse((650, 40, 1120, 510), fill=blue)
-        d.rounded_rectangle((55, 55, 945, 1445), radius=42, outline=ice, width=5)
-        d.text((110, 120), label, font=font(25, True), fill=white)
-        d.text((110, 320), "A PRACTICAL", font=font(47, True), fill=blue)
-        draw_wrapped(d, headline, 110, 430, font(64, True), ice, 740, 5)
-        d.text((110, 1050), small, font=font(23, True), fill=white)
-        d.rounded_rectangle((110, 1170, 610, 1270), radius=25, fill=blue)
-        d.text((150, 1200), "EXPLORE THE GUIDE", font=font(27, True), fill=white)
-    elif idx == 1:  # Split color
-        d.rectangle((0, 0, 1000, 650), fill=ice)
-        d.rectangle((0, 650, 1000, 1500), fill=blue)
-        d.text((75, 90), label, font=font(24, True), fill=navy)
-        draw_wrapped(d, headline, 75, 230, font(62, True), navy, 830, 5)
-        d.rounded_rectangle((345, 800, 655, 1260), radius=50, fill=navy, outline=white, width=8)
-        d.rounded_rectangle((375, 855, 625, 1185), radius=25, fill=ice)
-        d.text((410, 920), "SCREEN", font=font(25, True), fill=navy)
-        d.text((410, 970), "TIME", font=font(58, True), fill=blue)
-        d.text((80, 1360), "A MORE INTENTIONAL PHONE ROUTINE", font=font(24, True), fill=white)
-    elif idx == 2:  # Oversized type
-        d.rectangle((0, 0, 1000, 1500), fill=ice)
-        d.text((75, 80), label, font=font(23, True), fill=navy)
-        d.text((65, 260), "LESS", font=font(145, True), fill=blue)
-        d.text((65, 405), "SCROLL.", font=font(130, True), fill=navy)
-        d.rounded_rectangle((70, 660, 930, 1090), radius=32, fill=navy)
-        draw_wrapped(d, headline, 125, 745, font(49, True), white, 740, 5)
-        d.text((75, 1240), small, font=font(23, True), fill=blue)
-    elif idx == 3:  # Checklist card
-        d.rectangle((0, 0, 1000, 1500), fill=ice)
-        d.text((75, 80), label, font=font(23, True), fill=blue)
-        d.text((75, 220), "YOUR RESET", font=font(72, True), fill=navy)
-        draw_wrapped(d, headline, 75, 350, font(43, True), navy, 820, 4)
-        for i, item in enumerate(["Notice the habit", "Choose one small change", "Review what works"]):
-            y = 800 + i * 135
-            d.rounded_rectangle((90, y, 165, y + 75), radius=15, outline=blue, width=6)
-            d.text((205, y + 13), item, font=font(31, True), fill=navy)
-        d.rounded_rectangle((75, 1270, 610, 1370), radius=25, fill=blue)
-        d.text((115, 1300), "EXPLORE PROVIA", font=font(29, True), fill=white)
-    elif idx == 4:  # Number led
-        d.ellipse((570, 160, 1130, 720), fill=blue)
-        d.text((70, 100), label, font=font(23, True), fill=white)
-        d.text((60, 310), "7", font=font(370, True), fill=ice)
-        d.text((330, 485), "DAYS", font=font(74, True), fill=white)
-        draw_wrapped(d, headline, 75, 850, font(56, True), ice, 830, 4)
-        d.text((75, 1250), "A STEP-BY-STEP PHONE HABIT RESET", font=font(25, True), fill=white)
-    elif idx == 5:  # Magazine cover
-        d.rectangle((0, 0, 1000, 1500), fill=white)
-        d.rectangle((0, 0, 1000, 270), fill=navy)
-        d.text((65, 85), "PROVIA", font=font(100, True), fill=white)
-        d.text((70, 330), "THE DIGITAL", font=font(53, True), fill=blue)
-        d.text((70, 400), "WELLBEING EDIT", font=font(59, True), fill=navy)
-        d.line((70, 530, 930, 530), fill=blue, width=8)
-        draw_wrapped(d, headline, 75, 640, font(51, True), navy, 810, 5)
-        d.text((75, 1130), small, font=font(24, True), fill=blue)
-        d.text((75, 1320), "THE 7-DAY SCROLL RESET", font=font(28, True), fill=navy)
-    elif idx == 6:  # Timeline
-        d.rectangle((0, 0, 1000, 1500), fill=navy)
-        d.text((75, 80), label, font=font(23, True), fill=white)
-        draw_wrapped(d, headline, 75, 260, font(57, True), ice, 830, 4)
-        d.line((145, 850, 145, 1280), fill=blue, width=12)
-        for i, txt in enumerate(["NOTICE", "REDESIGN", "REVIEW"]):
-            y = 850 + i * 145
-            d.ellipse((100, y, 190, y + 90), fill=blue)
-            d.text((127, y + 22), str(i + 1), font=font(38, True), fill=white)
-            d.text((230, y + 22), txt, font=font(34, True), fill=white)
-        d.text((75, 1370), "SMALL STEPS. MORE INTENTIONAL USE.", font=font(22, True), fill=ice)
-    elif idx == 7:  # Quote panel
-        d.rectangle((0, 0, 1000, 1500), fill=blue)
-        d.text((75, 80), label, font=font(23, True), fill=white)
-        d.text((70, 270), "“", font=font(230, True), fill=ice)
-        d.rounded_rectangle((75, 510, 925, 1120), radius=35, fill=ice)
-        draw_wrapped(d, headline, 135, 640, font(58, True), navy, 730, 5)
-        d.text((75, 1240), "A PRACTICAL GUIDE TO PHONE HABITS", font=font(25, True), fill=white)
-    elif idx == 8:  # Modular cards
-        d.rectangle((0, 0, 1000, 1500), fill=ice)
-        d.text((70, 80), label, font=font(23, True), fill=navy)
-        draw_wrapped(d, headline, 70, 260, font(57, True), navy, 850, 5)
-        cards = [("01", "NOTICE"), ("02", "REDESIGN"), ("03", "REVIEW")]
-        for i, (num, txt) in enumerate(cards):
-            x = 70 + i * 295
-            d.rounded_rectangle((x, 930, x + 260, 1220), radius=25, fill=navy if i != 1 else blue)
-            d.text((x + 25, 980), num, font=font(48, True), fill=white)
-            d.text((x + 25, 1090), txt, font=font(23, True), fill=white)
-        d.text((70, 1330), "WITHOUT DELETING YOUR APPS", font=font(24, True), fill=blue)
-    elif idx == 9:  # Spotlight
-        d.rectangle((0, 0, 1000, 1500), fill=navy)
-        d.ellipse((180, 270, 820, 910), outline=blue, width=18)
-        d.ellipse((260, 350, 740, 830), fill=blue)
-        d.text((75, 80), label, font=font(23, True), fill=white)
-        d.text((335, 500), "PAUSE", font=font(68, True), fill=white)
-        draw_wrapped(d, headline, 75, 1030, font(52, True), ice, 850, 4)
-        d.text((75, 1370), small, font=font(22, True), fill=white)
-    elif idx == 10:  # Minimal grid
-        d.rectangle((0, 0, 1000, 1500), fill=white)
-        d.text((75, 80), label, font=font(23, True), fill=blue)
-        for x in (75, 500):
-            for y in (260, 690):
-                d.rounded_rectangle((x, y, x + 390, y + 360), radius=28, fill=ice)
-        d.text((120, 350), "FOCUS", font=font(46, True), fill=navy)
-        d.text((545, 350), "NOTICE", font=font(42, True), fill=blue)
-        d.text((120, 780), "PAUSE", font=font(46, True), fill=blue)
-        d.text((545, 780), "RESET", font=font(46, True), fill=navy)
-        draw_wrapped(d, headline, 75, 1160, font(39, True), navy, 840, 4)
-    else:  # Bold poster
-        d.rectangle((0, 0, 1000, 1500), fill=blue)
-        d.rectangle((40, 40, 960, 1460), outline=white, width=5)
-        d.text((80, 100), "PROVIA", font=font(34, True), fill=white)
-        d.text((70, 300), "SCROLL", font=font(105, True), fill=white)
-        d.text((70, 410), "WITH", font=font(90, True), fill=navy)
-        d.text((70, 510), "INTENTION.", font=font(82, True), fill=white)
-        d.rounded_rectangle((75, 760, 925, 1160), radius=28, fill=navy)
-        draw_wrapped(d, headline, 130, 850, font(47, True), ice, 740, 4)
-        d.text((75, 1280), "THE 7-DAY SCROLL RESET", font=font(26, True), fill=white)
+    for el in design["elements"]:
+        x, y = int(el["x"]*w), int(el["y"]*h)
+        ew, eh = int(el["w"]*w), int(el["h"]*h)
+        box = (x, y, x+ew, y+eh)
+        kind = el["type"]
+        if kind == "shape":
+            shape = el["shape"]
+            if shape == "line":
+                d.line((x, y+eh//2, x+ew, y+eh//2), fill=el["fill"], width=el["width"])
+            elif shape in {"circle", "ellipse"}:
+                d.ellipse(box, fill=el["fill"], outline=el["outline"], width=el["width"])
+            elif shape == "roundrect":
+                d.rounded_rectangle(box, radius=el["radius"], fill=el["fill"], outline=el["outline"], width=el["width"])
+            else:
+                d.rectangle(box, fill=el["fill"], outline=el["outline"], width=el["width"])
+        elif kind in {"card", "pill"}:
+            d.rounded_rectangle(box, radius=el["radius"] if kind == "card" else min(80, eh//2), fill=el["fill"])
+            if el.get("text"):
+                fit_and_draw_text(d, el["text"], (x+18,y+8,max(20,ew-36),max(18,eh-16)),
+                                  el["color"], min(el["font_size"], 36), el["bold"], "center", 3)
+        else:
+            role = el.get("role", "body")
+            fit_and_draw_text(d, el.get("text", ""), (x,y,ew,eh), el["color"],
+                              el["font_size"], el["bold"], el["align"],
+                              5 if role == "headline" else 4)
+    im.save(path, "JPEG", quality=94, optimize=True)
 
-    im.save(path, "JPEG", quality=93, optimize=True)
+def fallback_design(headline, supporting, seed):
+    rng = random.Random(seed)
+    p = dict(rng.choice(PALETTES))
+    style = rng.choice(["solid", "gradient", "split"])
+    split_axis = rng.choice(["vertical", "horizontal"])
+    left = rng.choice([True, False])
+    headline_y = rng.choice([0.19, 0.23, 0.27])
+    headline_x = 0.08 if left else 0.12
+    accent_x = rng.choice([0.62, 0.68, 0.72])
+    elements = [
+        {"type":"shape","shape":rng.choice(["circle","ellipse","roundrect"]),
+         "x":accent_x,"y":rng.choice([0.08,0.12,0.15]),"w":rng.choice([0.18,0.22,0.28]),
+         "h":rng.choice([0.10,0.14,0.18]),"fill":p["accent"],"outline":p["accent"]},
+        {"type":"text","role":"eyebrow","text":"PROVIA  /  THE 7-DAY SCROLL RESET",
+         "x":0.08,"y":0.055,"w":0.84,"h":0.05,"font_size":20,"bold":True,"color":p["accent"]},
+        {"type":"text","role":"headline","text":headline,
+         "x":headline_x,"y":headline_y,"w":0.80,"h":0.30,"font_size":rng.choice([62,68,74,80]),
+         "bold":True,"color":p["ink"]},
+        {"type":"card","x":0.08,"y":0.62,"w":0.84,"h":0.20,"fill":p["surface"],"radius":36},
+        {"type":"text","role":"body","text":supporting,
+         "x":0.13,"y":0.67,"w":0.74,"h":0.12,"font_size":rng.choice([26,29,32]),
+         "bold":False,"color":p["muted"]},
+        {"type":"pill","x":0.08,"y":0.86,"w":0.46,"h":0.07,"fill":p["accent"],
+         "text":"EXPLORE THE 7-DAY RESET","font_size":24,"bold":True,"color":"#FFFFFF"},
+    ]
+    for _ in range(2):
+        elements.insert(0, {"type":"shape","shape":"line",
+                            "x":rng.choice([0.07,0.70]),"y":rng.choice([0.46,0.53,0.58]),
+                            "w":rng.choice([0.16,0.22,0.30]),"h":0.015,
+                            "fill":p["accent"],"outline":p["accent"],"width":rng.choice([4,7,10])})
+    return {"palette":p,"background_style":style,"split_axis":split_axis,
+            "split_at":rng.choice([0.43,0.48,0.54,0.59]),"elements":elements,
+            "design_name":"Generated composition / "+style+" / "+rng.choice(["offset type","graphic geometry","editorial cards"])}
+
+def design_signature(design):
+    raw = json.dumps(design, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
 
 def recent_history():
     path = Path("tracking/pin_performance.csv")
-    seen = []
+    keywords, signatures = [], []
     if path.exists():
         try:
             with path.open(newline="", encoding="utf-8") as f:
                 for row in csv.DictReader(f):
                     if row.get("long_tail_keyword"):
-                        seen.append(row["long_tail_keyword"].lower())
-        except Exception:
-            pass
-    return seen[-120:]
+                        keywords.append(row["long_tail_keyword"].strip().lower())
+                    if row.get("design_signature"):
+                        signatures.append(row["design_signature"].strip())
+        except Exception as exc:
+            print(f"History read warning: {type(exc).__name__}: {str(exc)[:160]}")
+    return {"keywords": keywords[-120:], "design_signatures": signatures[-40:]}
 
 def choose_fallback(day_index, slot, seen):
     start = (day_index * 4 + slot) % len(IDEAS)
@@ -264,53 +367,65 @@ def choose_fallback(day_index, slot, seen):
             return item
     return IDEAS[start]
 
-def ai_director(day_index, slot, seen):
+def ai_director(day_index, slot, seen_keywords, seen_designs):
     key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not key:
+        print("Gemini key unavailable; using procedural design fallback.")
         return None
     endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
-    seen_text = ", ".join(seen[-80:])
-    prompt = f"""Act as PROVIA's Pinterest creative director and SEO strategist for the INDIAN Pinterest market.
-Target audience: people in India who use English on Pinterest, especially Indian students, college students, early-career professionals, and busy adults. Use natural Indian English, familiar Indian daily-life contexts (study sessions, exam preparation, commuting, family routines, work breaks, late-night phone use), and practical Android-first examples where relevant; include iPhone examples when appropriate. Do not assume every Indian user has the same device, income, language, or lifestyle. Avoid US-centric wording, examples, slang, seasons, and cultural references.
-SEO geography: prioritize search intent relevant to India. Use "India" or "in India" in a keyword/title only when it sounds like a genuine search phrase; do not awkwardly stuff the country name into every Pin. Prefer specific long-tail phrases Indian users might search, such as screen time tips for students, reduce phone distractions while studying, Android Digital Wellbeing settings, and stop scrolling at night.
-Brand/product: PROVIA — The 7-Day Scroll Reset. It is a practical, non-medical digital habit guide with 10 chapters, a 7-day guided process, 7 worksheets, 5 bonus tools, and Android Digital Wellbeing/iPhone Screen Time & Focus walkthroughs.
-Create ONE new Pin concept for schedule slot {slot + 1} on day index {day_index}.
-Choose exactly one design_id from 0 to 11. The designs are: 0 framed editorial, 1 split color, 2 oversized type, 3 checklist card, 4 number led, 5 magazine cover, 6 step timeline, 7 quote panel, 8 modular cards, 9 spotlight, 10 minimal grid, 11 bold poster.
-Choose exactly one board from: {BOARDS}.
-Avoid these previously used long-tail keywords and near-duplicate topics: {seen_text}
-Choose a specific, useful Pinterest search intent with a natural long-tail keyword. You may invent a fresh angle within digital wellbeing, reducing mindless scrolling, phone boundaries, screen time habits, focus-friendly phone settings, app habits, or a 7-day reset.
-Do not make medical/mental-health claims, promise outcomes, use fear, imply apps must be deleted, or invent guide features.
-Return JSON only with keys: angle (short), keyword (natural long-tail phrase), supporting (2-6 words), headline (max 9 words), board (exact board name), design_id (integer 0-11), title (max 100 chars), description (max 490 chars).
-SEO: title and description must naturally include the keyword or close variant, answer the Indian search intent, explain a realistic benefit, and include a gentle CTA. Use up to 3 relevant hashtags; use India-specific hashtags only when genuinely relevant. No price."""
+    prompt = f"""You are PROVIA's Pinterest creative director and SEO strategist for India.
+Audience: English-reading Indian students, college students, early-career professionals and busy adults. Use practical Indian contexts where relevant, but do not force India into every keyword. Do not assume one device or income group.
+Product: PROVIA — The 7-Day Scroll Reset. A practical non-medical guide with 10 chapters, seven guided days, worksheets, bonus tools, and Android/iPhone settings walkthroughs.
+Make ONE fresh Pinterest concept for daily slot {slot+1}, day index {day_index}.
+Board must be exactly one of: {BOARDS}.
+Avoid these recent long-tail keywords and near-duplicate topics: {", ".join(seen_keywords[-80:])}
+Avoid repeating these recent design signatures: {", ".join(seen_designs[-20:])}
+Choose a specific useful search intent. No medical claims, guaranteed outcomes, fear claims, invented guide features or forced app deletion.
+Create an original 1000x1500 poster composition, not a named reusable template. Vary visual hierarchy, asymmetric balance, typography scale, negative space, color placement, geometry, and object positions. Make today's design materially different from recent designs.
+Return JSON only with:
+angle (short), keyword (natural long-tail phrase), supporting (2-6 words), headline (max 9 words), board (exact name), title (max 100 chars), description (max 490 chars), design_name (short description), and design.
+design must contain palette {{"background":"#RRGGBB","ink":"#RRGGBB","accent":"#RRGGBB","surface":"#RRGGBB","muted":"#RRGGBB"}}, background_style ("solid","gradient","split"), split_axis ("vertical" or "horizontal"), split_at (0.3 to 0.7), elements (6 to 12 items).
+Each element: type ("shape","text","card","pill"), x/y/w/h as normalized 0..1 box coordinates, fill/color as hex; text items also have role ("eyebrow","headline","subhead","body","cta"), text, font_size (18..110), bold, align. Shapes also have shape ("circle","ellipse","rect","roundrect","line") and optional width/radius. Put decorative shapes first, then brand label, headline, supporting text and a small CTA. Keep all text boxes inside the canvas, don't overlap text, and reserve a little space near the bottom. Ensure there is one clear headline and legible contrast.
+SEO: title and description should naturally use the long-tail keyword or close variant, explain a realistic benefit, and use a gentle CTA. Up to 3 relevant hashtags. No price."""
     try:
         response = requests.post(
             endpoint, params={"key": key},
-            json={"contents": [{"parts": [{"text": prompt}]}],
-                  "generationConfig": {"temperature": 0.8, "responseMimeType": "application/json"}},
-            timeout=40,
+            json={"contents":[{"parts":[{"text":prompt}]}],
+                  "generationConfig":{"temperature":0.95,"responseMimeType":"application/json"}},
+            timeout=45,
         )
         response.raise_for_status()
         raw = response.json()["candidates"][0]["content"]["parts"][0]["text"]
-        data = json.loads(raw)
-        required = ["angle", "keyword", "supporting", "headline", "board", "design_id", "title", "description"]
+        if not isinstance(raw, str):
+            raise ValueError("Gemini returned no text")
+        match = re.search(r"\{.*\}", raw, flags=re.S)
+        if not match:
+            raise ValueError("Gemini response did not contain JSON")
+        data = json.loads(match.group(0))
+        required = ["angle","keyword","supporting","headline","board","title","description","design"]
         missing = [k for k in required if not str(data.get(k, "")).strip()]
         if missing:
-            print(f"Gemini response missing required fields: {missing}")
-            return None
-        data["design_id"] = int(data["design_id"])
-        if data["design_id"] not in range(12) or data["board"] not in BOARDS:
-            print(f"Gemini response has invalid board/design: board={data['board']!r}, design_id={data['design_id']!r}")
-            return None
-        if len(data["title"]) > 100 or len(data["description"]) > 490:
-            print(f"Gemini response exceeds Pinterest limits: title={len(data['title'])}, description={len(data['description'])}")
-            return None
-        if data["keyword"].lower() in seen[-80:]:
-            print("Gemini response repeated a recent keyword.")
-            return None
-        if not any(term in (data["keyword"] + " " + data["angle"]).lower()
-                   for term in ["phone", "scroll", "screen", "digital", "app", "notification", "focus"]):
-            print("Gemini response failed the phone/focus relevance check.")
-            return None
+            raise ValueError("Missing fields: "+", ".join(missing))
+        if data["board"] not in BOARDS:
+            raise ValueError("Invalid board selected")
+        data["title"] = str(data["title"]).strip()[:100]
+        data["description"] = str(data["description"]).strip()[:490]
+        data["keyword"] = str(data["keyword"]).strip()
+        data["headline"] = str(data["headline"]).strip()[:100]
+        if len(data["title"]) < 10 or len(data["description"]) < 30:
+            raise ValueError("SEO title or description is too short")
+        relevance = (data["keyword"]+" "+str(data["angle"])).lower()
+        if not any(t in relevance for t in ["phone","scroll","screen","digital","app","notification","focus","smartphone"]):
+            raise ValueError("Topic relevance check failed")
+        if data["keyword"].lower() in seen_keywords[-80:]:
+            raise ValueError("Recent keyword repeated")
+        design = normalize_design(data["design"], data["headline"], data["supporting"])
+        signature = design_signature(design)
+        if signature in seen_designs[-40:]:
+            raise ValueError("Recent design signature repeated")
+        data["design"] = design
+        data["design_name"] = design["design_name"]
+        data["design_signature"] = signature
         return data
     except requests.HTTPError as exc:
         status = exc.response.status_code if exc.response is not None else "unknown"
@@ -318,34 +433,42 @@ SEO: title and description must naturally include the keyword or close variant, 
             detail = exc.response.json().get("error", {}).get("message", "") if exc.response is not None else ""
         except Exception:
             detail = ""
-        print(f"Gemini API HTTP error: status={status}; detail={detail[:500]}")
+        print(f"Gemini HTTP error: status={status}; detail={str(detail)[:280]}")
         return None
     except Exception as exc:
-        print(f"AI creative director unavailable; using safe rotation ({type(exc).__name__}: {str(exc)[:300]}).")
+        print(f"Gemini creative response rejected; using safe fallback ({type(exc).__name__}: {str(exc)[:240]}).")
         return None
+
 
 def main():
     now = datetime.now(timezone.utc)
-    # 03:30, 07:30, 11:30, 15:30 UTC = 09:00, 13:00, 17:00, 21:00 IST.
-    slot = min(3, (now.hour // 4))
-    day_index = now.timetuple().tm_yday - 1
-    seen = recent_history()
-    concept = ai_director(day_index, slot, seen)
+    slot_env = os.environ.get("PROVIA_SLOT", "").strip()
+    slot = int(slot_env) if slot_env.isdigit() and int(slot_env) in range(4) else min(3, now.hour // 4)
+    day_index = now.date().toordinal()
+    run_no = os.environ.get("GITHUB_RUN_NUMBER", "local")
+    seed = int(hashlib.sha256(f"{now.date()}:{slot}:{run_no}".encode()).hexdigest()[:12], 16)
+    history = recent_history()
+    concept = ai_director(day_index, slot, history["keywords"], history["design_signatures"])
+
     if concept:
         angle = concept["angle"]
         keyword = concept["keyword"]
         supporting = concept["supporting"]
         headline = concept["headline"]
         board_name = concept["board"]
-        design_id = concept["design_id"]
         title = concept["title"]
         description = concept["description"]
+        design = concept["design"]
+        design_name = concept["design_name"]
+        signature = concept["design_signature"]
         director = "gemini"
     else:
-        angle, keyword, supporting = choose_fallback(day_index, slot, seen)
+        angle, keyword, supporting = choose_fallback(day_index, slot, history["keywords"])
         headline = angle
         board_name = BOARDS[(day_index * 4 + slot) % len(BOARDS)]
-        design_id = (day_index * 4 + slot) % len(DESIGNS)
+        design = fallback_design(headline, supporting, seed)
+        design_name = design["design_name"]
+        signature = design_signature(design)
         title = f"{angle}: A Practical PROVIA Reset"
         description = (
             f"{keyword.capitalize()} — explore a practical 7-day phone habit reset. "
@@ -354,28 +477,55 @@ def main():
             "worksheets, bonus tools and Android/iPhone setting walkthroughs. Explore the guide. "
             "#DigitalDetox #ScreenTime #PhoneHabits"
         )[:490]
-        director = "fallback"
-    run_no = os.environ.get("GITHUB_RUN_NUMBER", "local")
-    repo = os.environ.get("GITHUB_REPOSITORY", "muhammednaslnasl20-lgtm/provia-pin-bot")
-    filename = f"provia-{now.strftime('%Y%m%d-%H%M')}-{run_no}.jpg"
+        director = "procedural_fallback"
+
+    repo = os.environ.get("GITHUB_REPOSITORY", "muhammednaslnasl20-lgtm/provia-pin-bot").lstrip("\\")
+    filename = f"provia-v4-{now.strftime('%Y%m%d-%H%M%S')}-{slot}-{run_no}.jpg"
     out = Path("pins") / filename
     out.parent.mkdir(parents=True, exist_ok=True)
-    make_pin(out, headline, supporting, design_id, keyword)
+    render_pin(out, design)
+
     pin_tag = re.sub(r"[^a-z0-9]+", "-", keyword.lower()).strip("-")[:48]
     product_url = PRODUCT_BASE + "?" + urlencode({
-        "utm_source": "pinterest", "utm_medium": "organic",
-        "utm_campaign": "provia_scroll_reset", "utm_content": pin_tag
+        "utm_source":"pinterest","utm_medium":"organic",
+        "utm_campaign":"provia_scroll_reset","utm_content":pin_tag
     })
     payload = {
-        "title": title, "description": description, "link": product_url,
+        "format_version": 4,
+        "title": title,
+        "description": description,
+        "link": product_url,
         "image_url": f"https://raw.githubusercontent.com/{repo}/main/pins/{filename}",
-        "board": board_name, "long_tail_keyword": keyword, "angle": angle,
-        "target_market": "India", "audience_language": "English (Indian audience)",
-        "design_id": design_id, "design_name": DESIGNS[design_id],
-        "creative_director": director, "slot_utc": slot
+        "board": board_name,
+        "long_tail_keyword": keyword,
+        "angle": angle,
+        "target_market": "India",
+        "audience_language": "English (Indian audience)",
+        "design_name": design_name,
+        "design_signature": signature,
+        "design_spec": design,
+        "creative_director": director,
+        "slot_utc": slot
     }
     Path("pin_payload.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"Prepared {filename}; slot={slot + 1}/4; design={DESIGNS[design_id]}; board={board_name}; keyword={keyword}; director={director}")
+    print(f"Prepared PROVIA V4: {filename}; slot={slot+1}/4; design={design_name}; board={board_name}; keyword={keyword}; director={director}")
+
+def self_test():
+    out_dir = Path("test-output")
+    out_dir.mkdir(exist_ok=True)
+    for seed in range(8):
+        design = fallback_design(f"Make one small change to your phone habits {seed+1}",
+                                 "Notice the trigger. Choose a practical next step.", seed+100)
+        target = out_dir / f"v4-self-test-{seed+1}.jpg"
+        render_pin(target, design)
+        with Image.open(target) as im:
+            assert im.size == (1000, 1500), im.size
+            assert im.format == "JPEG", im.format
+            im.verify()
+    print("PROVIA V4 self-test passed: 8 distinct generated layouts rendered and verified.")
 
 if __name__ == "__main__":
-    main()
+    if "--self-test" in sys.argv:
+        self_test()
+    else:
+        main()
