@@ -1,4 +1,4 @@
-name: PROVIA V3 Validation
+name: PROVIA V4 Validation
 
 on:
   push:
@@ -7,6 +7,7 @@ on:
       - "pin_bot.py"
       - ".github/workflows/publish.yml"
       - ".github/workflows/validate-v3.yml"
+      - ".github/workflows/diagnose-gemini.yml"
   workflow_dispatch:
 
 permissions:
@@ -15,47 +16,59 @@ permissions:
 jobs:
   validate-generator:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.11"
 
       - name: Install dependencies
-        run: pip install requests pillow
+        run: pip install --disable-pip-version-check requests pillow
 
-      - name: Compile generator
+      - name: Compile V4 generator
         run: python -m py_compile pin_bot.py
 
-      - name: Render a safe offline test Pin
+      - name: Render and verify eight independent dynamic layouts
+        run: python pin_bot.py --self-test
+
+      - name: Generate an offline sample payload
         env:
           GEMINI_API_KEY: ""
-          GITHUB_REPOSITORY: ${{ github.repository }}
+          ${{ github.repository }}SITORY: ${{ github.repository }}
           GITHUB_RUN_NUMBER: "validation"
+        run: python pin_bot.py
+
+      - name: Verify exact V4 artwork and payload
         run: |
-          python pin_bot.py
           python - <<'PY'
           import json
           from pathlib import Path
+          from urllib.parse import urlparse
           from PIL import Image
+
           payload = json.loads(Path("pin_payload.json").read_text(encoding="utf-8"))
-          image_path = Path("pins") / payload["image_url"].rsplit("/", 1)[-1]
-          assert image_path.is_file(), image_path
-          with Image.open(image_path) as im:
-              assert im.size == (1000, 1500), im.size
-              assert im.format == "JPEG", im.format
+          assert payload.get("format_version") == 4, "Not a V4 payload"
           assert payload["board"] in [
               "Digital Detox & Screen Time Reset",
               "Dopamine Detox & Focus Habits",
               "Mindful Productivity & Self Care",
-          ]
-          assert 0 <= int(payload["design_id"]) <= 11
-          assert payload["image_url"].endswith(image_path.name)
-          assert payload["title"] and payload["description"] and payload["long_tail_keyword"]
+          ], "Unexpected board"
           assert payload.get("target_market") == "India"
-          print("V3 offline validation passed:", payload["design_name"], payload["board"])
+          assert 0 < len(payload.get("title", "")) <= 100
+          assert 0 < len(payload.get("description", "")) <= 490
+          assert payload.get("long_tail_keyword")
+          assert len(payload.get("design_signature", "")) == 16
+          assert len(payload.get("design_spec", {}).get("elements", [])) >= 3
+          image_name = Path(urlparse(payload["image_url"]).path).name
+          image_path = Path("pins") / image_name
+          assert image_path.is_file(), f"Payload image missing: {image_path}"
+          with Image.open(image_path) as im:
+              assert im.size == (1000, 1500), im.size
+              assert im.format == "JPEG", im.format
+              im.verify()
+          print("V4 payload and exact artwork passed:", payload["design_name"], payload["board"])
           PY
