@@ -36,9 +36,9 @@ jobs:
 
       - name: Generate Pin artwork and AI-directed SEO payload
         env:
-          GEMINI_API_KEY: \${{ secrets.GEMINI_API_KEY }}
-          GITHUB_REPOSITORY: \${{ github.repository }}
-          GITHUB_RUN_NUMBER: \${{ github.run_number }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
         run: python pin_bot.py
 
       - name: Commit and push Pin image
@@ -52,7 +52,7 @@ jobs:
 
       - name: Wait for public image and publish to Make webhook
         env:
-          MAKE_WEBHOOK_URL: \${{ secrets.MAKE_WEBHOOK_URL }}
+          MAKE_WEBHOOK_URL: ${{ secrets.MAKE_WEBHOOK_URL }}
         run: |
           python - <<'PY'
           import json, os, time, requests
@@ -117,7 +117,7 @@ jobs:
           print("Added V3 publishing log row; Pinterest analytics cells await API data.")
           PY
         env:
-          GITHUB_RUN_NUMBER: \${{ github.run_number }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
 
       - name: Commit tracking log
         run: |
