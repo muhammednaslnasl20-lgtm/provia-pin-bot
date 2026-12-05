@@ -1,16 +1,18 @@
 name: PROVIA Pinterest Publisher
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/publish.yml"
   schedule:
     - cron: "30 3 * * *"
     - cron: "30 7 * * *"
     - cron: "30 11 * * *"
     - cron: "30 15 * * *"
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish a real Pin (leave off for a safe dry run)"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -22,112 +24,245 @@ concurrency:
 jobs:
   create-and-publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
+    env:
+      PUBLISH_ENABLED: ${{ github.event_name == 'schedule' || inputs.publish == true }}
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.11"
 
       - name: Install dependencies
-        run: pip install requests pillow
+        run: pip install --disable-pip-version-check requests pillow
 
-      - name: Validate Python generator
+      - name: Compile V4 generator
         run: python -m py_compile pin_bot.py
+
+      - name: Run V4 renderer self-test
+        run: python pin_bot.py --self-test
 
       - name: Generate Pin artwork and AI-directed SEO payload
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          ${{ github.repository }}SITORY: ${{ github.repository }}
+          ${{ github.run_number }}: ${{ github.run_number }}
         run: python pin_bot.py
 
-      - name: Commit and push Pin image
+      - name: Validate generated payload
         run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from urllib.parse import urlparse
+          from PIL import Image
+          p = json.loads(Path("pin_payload.json").read_text(encoding="utf-8"))
+          assert p.get("format_version") == 4
+          assert p.get("target_market") == "India"
+          assert p["board"] in [
+              "Digital Detox & Screen Time Reset",
+              "Dopamine Detox & Focus Habits",
+              "Mindful Productivity & Self Care",
+          ]
+          assert p["title"] and len(p["title"]) <= 100
+          assert p["description"] and len(p["description"]) <= 490
+          assert p["long_tail_keyword"]
+          assert len(p.get("design_signature", "")) == 16
+          assert len(p.get("design_spec", {}).get("elements", [])) >= 3
+          name = Path(urlparse(p["image_url"]).path).name
+          image_path = Path("pins") / name
+          assert image_path.is_file(), image_path
+          with Image.open(image_path) as im:
+              assert im.size == (1000, 1500)
+              assert im.format == "JPEG"
+              im.verify()
+          print("Generated V4 payload is valid:", p["design_name"])
+          PY
+
+      - name: Commit and push Pin image
+        if: env.PUBLISH_ENABLED == 'true'
+        run: |
+          set -e
+          IMAGE_NAME="$(python -c 'import json; from pathlib import Path; from urllib.parse import urlparse; p=json.loads(Path("pin_payload.json").read_text()); print(Path(urlparse(p["image_url"]).path).name)')"
+          test -f "pins/$IMAGE_NAME"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add pins/*.jpg
-          git commit -m "Add scheduled PROVIA V3 Pinterest artwork" || echo "No image changes to commit"
-          git pull --rebase origin main
-          git push
+          git add -- "pins/$IMAGE_NAME"
+          git commit -m "Add scheduled PROVIA V4 Pinterest artwork"
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git rebase origin/main
+            if git push origin HEAD:main; then
+              echo "Artwork commit pushed."
+              exit 0
+            fi
+            echo "Push race on attempt $attempt; retrying safely."
+            sleep $((attempt * 3))
+          done
+          echo "Could not push artwork after three safe attempts."
+          exit 1
 
-      - name: Wait for public image and publish to Make webhook
+      - name: Publish to Make and verify Pinterest Pin ID
+        if: env.PUBLISH_ENABLED == 'true'
         env:
           MAKE_WEBHOOK_URL: ${{ secrets.MAKE_WEBHOOK_URL }}
         run: |
           python - <<'PY'
-          import json, os, time, requests
+          import json, os, re, time, requests
+          from pathlib import Path
+          from urllib.parse import urlparse
+
           with open("pin_payload.json", encoding="utf-8") as f:
               payload = json.load(f)
           image_url = payload["image_url"]
+          webhook = os.environ.get("MAKE_WEBHOOK_URL", "").strip()
+          parsed = urlparse(webhook)
+          if parsed.scheme != "https" or not parsed.netloc or "\\" in webhook or any(c.isspace() for c in webhook):
+              raise SystemExit("MAKE_WEBHOOK_URL is missing or malformed; value was not printed.")
           ready = False
-          for _ in range(12):
+          for attempt in range(8):
               try:
-                  response = requests.get(image_url, timeout=15)
-                  if response.status_code == 200 and response.headers.get("content-type", "").startswith("image/"):
+                  check = requests.get(image_url, timeout=15)
+                  if check.status_code == 200 and check.headers.get("content-type", "").startswith("image/"):
                       ready = True
                       break
-              except requests.RequestException:
-                  pass
-              time.sleep(5)
+              except requests.RequestException as exc:
+                  print(f"Public image check {attempt+1}/8 failed: {type(exc).__name__}")
+              time.sleep(4)
           if not ready:
-              raise SystemExit("Committed image is not public yet; webhook was not called.")
-          webhook = os.environ.get("MAKE_WEBHOOK_URL", "").strip()
-          if not webhook:
-              raise SystemExit("MAKE_WEBHOOK_URL secret is missing.")
-          response = requests.post(webhook, json=payload, timeout=30)
+              raise SystemExit("Committed image is not publicly readable; Make was not called.")
+
+          # Do not blindly retry the POST: Pinterest may have created the Pin even
+          # when a network timeout hides the response, so retrying could duplicate it.
+          response = requests.post(webhook, json=payload, timeout=100)
           response.raise_for_status()
-          print("Make webhook accepted the V3 Pin payload.")
+          try:
+              body = response.json()
+          except ValueError:
+              body = response.text.strip().strip('"')
+          if isinstance(body, dict):
+              pin_id = body.get("pin_id") or body.get("id")
+              if not pin_id and isinstance(body.get("data"), dict):
+                  pin_id = body["data"].get("id")
+          else:
+              pin_id = body
+          pin_id = str(pin_id or "").strip()
+          if not re.fullmatch(r"[0-9]{8,30}", pin_id):
+              raise SystemExit(
+                  "Make returned HTTP success but no valid Pinterest Pin ID. "
+                  "Inspect the Make execution before retrying to avoid duplicate Pins."
+              )
+          result = {
+              "pin_id": pin_id,
+              "pin_url": f"https://www.pinterest.com/pin/{pin_id}/",
+              "webhook_http_status": response.status_code,
+              "verified_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+          }
+          Path("publish_response.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+          print("Pinterest Pin creation verified:", result["pin_url"])
           PY
 
-      - name: Append publishing and performance tracking row
+      - name: Append verified Pin and creative tracking row
+        if: env.PUBLISH_ENABLED == 'true'
+        env:
+          ${{ github.run_number }}: ${{ github.run_number }}
+          ${{ github.run_id }}: ${{ github.run_id }}
         run: |
           python - <<'PY'
           import csv, json, os
           from datetime import datetime, timezone
           from pathlib import Path
-          with open("pin_payload.json", encoding="utf-8") as f:
-              p = json.load(f)
+
+          p = json.loads(Path("pin_payload.json").read_text(encoding="utf-8"))
+          result = json.loads(Path("publish_response.json").read_text(encoding="utf-8"))
           path = Path("tracking/pin_performance.csv")
           path.parent.mkdir(parents=True, exist_ok=True)
-          fields = ["published_at_utc", "github_run", "slot_utc", "board", "title",
-                    "long_tail_keyword", "angle", "design_id", "design_name",
-                    "creative_director", "target_market", "audience_language", "product_url", "image_url", "webhook_accepted",
-                    "impressions", "saves", "pin_clicks", "outbound_clicks", "notes"]
-          new_file = not path.exists()
+          extra = [
+              "github_run_id", "format_version", "design_signature", "design_json",
+              "pin_id", "pin_url", "publish_verified", "analytics_status"
+          ]
+          if path.exists():
+              with path.open(newline="", encoding="utf-8") as f:
+                  reader = csv.DictReader(f)
+                  old_fields = reader.fieldnames or []
+                  rows = list(reader)
+              fields = list(dict.fromkeys(old_fields + extra))
+              if fields != old_fields:
+                  temp = path.with_suffix(".csv.tmp")
+                  with temp.open("w", newline="", encoding="utf-8") as f:
+                      writer = csv.DictWriter(f, fieldnames=fields)
+                      writer.writeheader()
+                      writer.writerows(rows)
+                  temp.replace(path)
+          else:
+              fields = [
+                  "published_at_utc", "github_run", "slot_utc", "board", "title",
+                  "long_tail_keyword", "angle", "design_id", "design_name",
+                  "creative_director", "target_market", "audience_language",
+                  "product_url", "image_url", "webhook_accepted", "impressions",
+                  "saves", "pin_clicks", "outbound_clicks", "notes"
+              ] + extra
+
+          with path.open(newline="", encoding="utf-8") as f:
+              existing = list(csv.DictReader(f))
+          run_id = os.environ.get("${{ github.run_id }}", "")
+          if any(row.get("github_run_id") == run_id and run_id for row in existing):
+              raise SystemExit("This GitHub run is already present in the performance log.")
+
+          row = {
+              "published_at_utc": datetime.now(timezone.utc).isoformat(),
+              "github_run": os.environ.get("${{ github.run_number }}", ""),
+              "github_run_id": run_id,
+              "slot_utc": p.get("slot_utc", ""),
+              "board": p["board"], "title": p["title"],
+              "long_tail_keyword": p.get("long_tail_keyword", ""),
+              "angle": p.get("angle", ""),
+              "design_id": "",
+              "design_name": p.get("design_name", ""),
+              "creative_director": p.get("creative_director", ""),
+              "target_market": p.get("target_market", "India"),
+              "audience_language": p.get("audience_language", "English (Indian audience)"),
+              "product_url": p["link"], "image_url": p["image_url"],
+              "webhook_accepted": "yes",
+              "pin_id": result["pin_id"], "pin_url": result["pin_url"],
+              "publish_verified": "yes",
+              "format_version": p.get("format_version", 4),
+              "design_signature": p.get("design_signature", ""),
+              "design_json": json.dumps(p.get("design_spec", {}), ensure_ascii=False, separators=(",", ":")),
+              "analytics_status": "not_connected",
+              "impressions": "", "saves": "", "pin_clicks": "", "outbound_clicks": "",
+              "notes": "Pinterest Pin ID verified; Analytics API metrics are not connected yet."
+          }
           with path.open("a", newline="", encoding="utf-8") as f:
               writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
-              if new_file:
-                  writer.writeheader()
-              writer.writerow({
-                  "published_at_utc": datetime.now(timezone.utc).isoformat(),
-                  "github_run": os.environ.get("GITHUB_RUN_NUMBER", ""),
-                  "slot_utc": p.get("slot_utc", ""),
-                  "board": p["board"], "title": p["title"],
-                  "long_tail_keyword": p.get("long_tail_keyword", ""),
-                  "angle": p.get("angle", ""), "design_id": p.get("design_id", ""),
-                  "design_name": p.get("design_name", ""),
-                  "creative_director": p.get("creative_director", ""),
-                  "target_market": p.get("target_market", "India"),
-                  "audience_language": p.get("audience_language", "English (Indian audience)"),
-                  "product_url": p["link"], "image_url": p["image_url"],
-                  "webhook_accepted": "yes", "impressions": "", "saves": "",
-                  "pin_clicks": "", "outbound_clicks": "",
-                  "notes": "Pinterest Analytics metrics not yet connected"
-              })
-          print("Added V3 publishing log row; Pinterest analytics cells await API data.")
+              writer.writerow(row)
+          print("Verified Pinterest Pin ID stored in tracking CSV:", result["pin_id"])
           PY
-        env:
-          GITHUB_RUN_NUMBER: ${{ github.run_number }}
 
       - name: Commit tracking log
+        if: env.PUBLISH_ENABLED == 'true'
         run: |
+          set -e
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add tracking/pin_performance.csv
-          git commit -m "Log PROVIA V3 Pin creative and publishing data" || echo "No tracking changes"
-          git pull --rebase origin main
-          git push
+          git commit -m "Track verified PROVIA V4 Pinterest Pin"
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git rebase origin/main
+            if git push origin HEAD:main; then
+              echo "Verified Pin tracking pushed."
+              exit 0
+            fi
+            echo "Tracking push race on attempt $attempt; retrying safely."
+            sleep $((attempt * 3))
+          done
+          echo "Could not push tracking log after three safe attempts."
+          exit 1
+
+      - name: Report safe dry-run
+        if: env.PUBLISH_ENABLED != 'true'
+        run: echo "Dry run complete. No image was pushed and no Pinterest Pin was published."
