@@ -48,8 +48,8 @@ jobs:
       - name: Generate Pin artwork and AI-directed SEO payload
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          ${{ github.repository }}SITORY: ${{ github.repository }}
-          ${{ github.run_number }}: ${{ github.run_number }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
         run: python pin_bot.py
 
       - name: Validate generated payload
@@ -168,7 +168,7 @@ jobs:
       - name: Append verified Pin and creative tracking row
         if: env.PUBLISH_ENABLED == 'true'
         env:
-          ${{ github.run_number }}: ${{ github.run_number }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
           ${{ github.run_id }}: ${{ github.run_id }}
         run: |
           python - <<'PY'
@@ -208,13 +208,13 @@ jobs:
 
           with path.open(newline="", encoding="utf-8") as f:
               existing = list(csv.DictReader(f))
-          run_id = os.environ.get("${{ github.run_id }}", "")
+          run_id = os.environ.get("GITHUB_RUN_ID", "")
           if any(row.get("github_run_id") == run_id and run_id for row in existing):
               raise SystemExit("This GitHub run is already present in the performance log.")
 
           row = {
               "published_at_utc": datetime.now(timezone.utc).isoformat(),
-              "github_run": os.environ.get("${{ github.run_number }}", ""),
+              "github_run": os.environ.get("GITHUB_RUN_NUMBER", ""),
               "github_run_id": run_id,
               "slot_utc": p.get("slot_utc", ""),
               "board": p["board"], "title": p["title"],
