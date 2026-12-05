@@ -1,0 +1,38 @@
+name: PROVIA Gemini API Diagnostic
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pin_bot.py"
+      - ".github/workflows/diagnose-gemini.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose-gemini:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install requests pillow
+      - name: Call Gemini without publishing a Pin
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python - <<'PY'
+          import pin_bot
+          result = pin_bot.ai_director(0, 0, [])
+          if result is None:
+              raise SystemExit("Gemini diagnostic failed; inspect the HTTP status/detail printed above.")
+          print("Gemini diagnostic passed. AI returned valid creative JSON.")
+          print("Selected board:", result.get("board"))
+          print("Selected design_id:", result.get("design_id"))
+          PY
