@@ -40,7 +40,7 @@ jobs:
           GEMINI_API_KEY: ""
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_RUN_NUMBER: "validation"
-        run: python pin_bot.py
+        run: python pin_bot.py --offline-preview
 
       - name: Verify exact V4 artwork and payload
         run: |
@@ -58,6 +58,8 @@ jobs:
               "Mindful Productivity & Self Care",
           ], "Unexpected board"
           assert payload.get("target_market") == "India"
+          assert payload.get("offline_preview") is True
+          assert payload.get("image_generator") == "offline_python_preview"
           assert 0 < len(payload.get("title", "")) <= 100
           assert 0 < len(payload.get("description", "")) <= 490
           assert payload.get("long_tail_keyword")
