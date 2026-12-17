@@ -1,0 +1,47 @@
+name: PROVIA FLUX One-Image Smoke Test
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "pin_bot.py"
+      - ".github/workflows/test-flux-image.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  one-image-smoke-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out pull request branch
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install --disable-pip-version-check requests pillow
+
+      - name: Compile generator
+        run: python -m py_compile pin_bot.py
+
+      - name: Run offline renderer tests
+        run: python pin_bot.py --self-test
+
+      - name: Generate exactly one FLUX test image (no publishing)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python pin_bot.py --flux-smoke-test
+
+      - name: Upload the generated test image
+        uses: actions/upload-artifact@v4
+        with:
+          name: provia-flux-one-image-test
+          path: test-output/flux-smoke-test.jpg
+          if-no-files-found: error
+          retention-days: 3
