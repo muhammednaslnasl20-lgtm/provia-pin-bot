@@ -1,5 +1,7 @@
+import base64
 import csv
 import hashlib
+import io
 import json
 import os
 import random
@@ -11,7 +13,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 import requests
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 PRODUCT_BASE = "https://peerseek.io/provia/products/Bfcvh7/the-7-day-scroll-reset--break-your-scrolling"
 BRAND = {"navy": "#0B1D3A", "blue": "#2E6BFF", "ice": "#EEF3FB", "white": "#FFFFFF"}
@@ -19,7 +21,8 @@ BRAND = {"navy": "#0B1D3A", "blue": "#2E6BFF", "ice": "#EEF3FB", "white": "#FFFF
 CANVAS_WIDTH = 1000
 CANVAS_HEIGHT = 1500
 CANVAS_ASPECT_RATIO = "2:3"
-CONTENT_SAFE_BOTTOM = 0.90  # Keep the bottom 10% clear for a fixed footer / attribution area.
+CONTENT_SAFE_BOTTOM = 0.90
+FLUX_MODEL_ID = "@cf/black-forest-labs/flux-2-klein-4b"  # Keep the bottom 10% clear for a fixed footer / attribution area.
 BOARDS = [
     "Digital Detox & Screen Time Reset",
     "Dopamine Detox & Focus Habits",
@@ -278,20 +281,28 @@ def draw_provia_footer(im, accent, ink, muted):
     # visible attribution/watermark must remain unobstructed.
 
 
-def render_pin(path, design):
+def render_pin(path, design, artwork=None):
+    """Composite AI-generated artwork with editable Python typography and PROVIA branding."""
     w, h = CANVAS_WIDTH, CANVAS_HEIGHT
     p = design["palette"]
     bg, surface = p["background"], p["surface"]
-    im = Image.new("RGB", (w, h), bg)
+    if artwork is None:
+        im = Image.new("RGB", (w, h), bg)
+    else:
+        im = ImageOps.fit(
+            artwork.convert("RGB"),
+            (w, h),
+            method=Image.Resampling.LANCZOS,
+        )
     d = ImageDraw.Draw(im)
-    if design["background_style"] == "gradient":
+    if artwork is None and design["background_style"] == "gradient":
         top = tuple(int(bg[i:i+2], 16) for i in (1, 3, 5))
         bottom = tuple(int(surface[i:i+2], 16) for i in (1, 3, 5))
         for yy in range(h):
             t = yy / max(1, h - 1)
             col = tuple(int(top[j] * (1-t) + bottom[j] * t) for j in range(3))
             d.line((0, yy, w, yy), fill=col)
-    elif design["background_style"] == "split":
+    elif artwork is None and design["background_style"] == "split":
         cut = int((w if design["split_axis"] == "vertical" else h) * design["split_at"])
         if design["split_axis"] == "vertical":
             d.rectangle((cut, 0, w, h), fill=surface)
@@ -364,6 +375,96 @@ def fallback_design(headline, supporting, seed):
 def design_signature(design):
     raw = json.dumps(design, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def build_flux_art_prompt(angle, headline, supporting, design):
+    """Create a text-free premium visual background for the pin's Python typography layer."""
+    palette = design.get("palette", {})
+    return f"""Create one original premium editorial artwork for a vertical Pinterest canvas in an exact 2:3 portrait composition.
+Campaign theme: {str(angle)[:180]}.
+Supporting idea: {str(supporting)[:100]}.
+Headline context for mood only (do not render these words): {str(headline)[:100]}.
+Visual direction: an elevated digital-wellbeing campaign, modern, calm, intelligent and visually memorable.
+Interpret the theme with a fresh visual metaphor and a distinct arrangement of objects. Do not repeat a generic phone-on-desk scene every time. Use refined still-life photography or polished cinematic 3D product-art, with realistic materials, subtle glass details, dimensional light and restrained depth.
+Brand palette guidance: deep navy {BRAND["navy"]}, electric blue {BRAND["blue"]}, ice blue {BRAND["ice"]}; harmonize with layout tones: background {palette.get("background", BRAND["navy"])}, accent {palette.get("accent", BRAND["blue"])}.
+Keep the composition premium and minimal rather than busy. Leave useful quiet negative space for separately overlaid typography. Keep the bottom 10 percent low-detail and calm; keep the lower-right corner especially open and unobstructed for any model-provided attribution.
+This is background artwork only: no words, letters, numbers, typography, captions, interface text, logos, badges, signatures, or decorative watermark graphics. Do not draw a poster layout or button. Do not include legible phone-screen content. No fake text.
+High-quality lighting, controlled highlights, subtle electric-blue accents, clean edges, polished material realism, professional Pinterest editorial art."""
+
+
+def generate_flux_artwork(prompt):
+    """Generate exactly one FLUX image per call; never retries to avoid duplicate usage."""
+    token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+    account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+    if not token:
+        raise RuntimeError("CLOUDFLARE_API_TOKEN secret is missing.")
+    if not re.fullmatch(r"[0-9a-fA-F]{32}", account_id):
+        raise RuntimeError("CLOUDFLARE_ACCOUNT_ID is missing or is not a 32-character Cloudflare Account ID.")
+
+    endpoint = (
+        f"https://api.cloudflare.com/client/v4/accounts/{account_id}"
+        f"/ai/run/{FLUX_MODEL_ID}"
+    )
+    try:
+        response = requests.post(
+            endpoint,
+            headers={"Authorization": f"Bearer {token}"},
+            files={
+                "prompt": (None, prompt),
+                "width": (None, str(CANVAS_WIDTH)),
+                "height": (None, str(CANVAS_HEIGHT)),
+            },
+            timeout=(20, 180),
+        )
+    except requests.RequestException as exc:
+        raise RuntimeError(
+            f"Cloudflare FLUX request failed ({type(exc).__name__}); it was not retried."
+        ) from exc
+
+    if not response.ok:
+        detail = ""
+        try:
+            errors = response.json().get("errors", [])
+            if errors:
+                detail = str(errors[0].get("message", ""))[:220]
+        except (ValueError, AttributeError, TypeError):
+            pass
+        suffix = f": {detail}" if detail else ""
+        raise RuntimeError(
+            f"Cloudflare FLUX returned HTTP {response.status_code}{suffix}. "
+            "No paid fallback or automatic retry was attempted."
+        )
+
+    try:
+        body = response.json()
+    except ValueError as exc:
+        raise RuntimeError("Cloudflare FLUX returned a non-JSON response.") from exc
+    if body.get("success") is False:
+        errors = body.get("errors") or []
+        detail = str(errors[0].get("message", ""))[:220] if errors else "unspecified API error"
+        raise RuntimeError(f"Cloudflare FLUX rejected the request: {detail}")
+
+    image_data = (body.get("result") or {}).get("image")
+    if not isinstance(image_data, str) or not image_data.strip():
+        raise RuntimeError("Cloudflare FLUX response did not contain result.image.")
+    image_data = image_data.strip()
+    if image_data.startswith("data:") and "," in image_data:
+        image_data = image_data.split(",", 1)[1]
+
+    try:
+        image_bytes = base64.b64decode(image_data)
+        with Image.open(io.BytesIO(image_bytes)) as generated:
+            generated.load()
+            artwork = ImageOps.fit(
+                generated.convert("RGB"),
+                (CANVAS_WIDTH, CANVAS_HEIGHT),
+                method=Image.Resampling.LANCZOS,
+            )
+    except Exception as exc:
+        raise RuntimeError(
+            f"Cloudflare FLUX returned image data that could not be decoded ({type(exc).__name__})."
+        ) from exc
+    return artwork
 
 
 def recent_history():
@@ -479,7 +580,7 @@ SEO: title and description should naturally use the long-tail keyword or close v
         return None
 
 
-def main():
+def main(offline_preview=False):
     now = datetime.now(timezone.utc)
     slot_env = os.environ.get("PROVIA_SLOT", "").strip()
     slot = int(slot_env) if slot_env.isdigit() and int(slot_env) in range(4) else min(3, now.hour // 4)
@@ -522,7 +623,14 @@ def main():
     filename = f"provia-v4-{now.strftime('%Y%m%d-%H%M%S')}-{slot}-{run_no}.jpg"
     out = Path("pins") / filename
     out.parent.mkdir(parents=True, exist_ok=True)
-    render_pin(out, design)
+    if offline_preview:
+        render_pin(out, design)
+        image_generator = "offline_python_preview"
+    else:
+        artwork_prompt = build_flux_art_prompt(angle, headline, supporting, design)
+        artwork = generate_flux_artwork(artwork_prompt)
+        render_pin(out, design, artwork=artwork)
+        image_generator = FLUX_MODEL_ID
 
     pin_tag = re.sub(r"[^a-z0-9]+", "-", keyword.lower()).strip("-")[:48]
     product_url = PRODUCT_BASE + "?" + urlencode({
@@ -544,22 +652,27 @@ def main():
         "design_signature": signature,
         "design_spec": design,
         "creative_director": director,
+        "image_generator": image_generator,
+        "offline_preview": bool(offline_preview),
         "slot_utc": slot,
         "canvas": {"width": CANVAS_WIDTH, "height": CANVAS_HEIGHT, "aspect_ratio": CANVAS_ASPECT_RATIO}
     }
     Path("pin_payload.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"Prepared PROVIA V4: {filename}; canvas={CANVAS_WIDTH}x{CANVAS_HEIGHT} ({CANVAS_ASPECT_RATIO}); footer=bottom-left; attribution-zone=bottom-right-clear; slot={slot+1}/4; design={design_name}; board={board_name}; keyword={keyword}; director={director}")
+    print(f"Prepared PROVIA V4: {filename}; canvas={CANVAS_WIDTH}x{CANVAS_HEIGHT} ({CANVAS_ASPECT_RATIO}); image_generator={image_generator}; footer=bottom-left; attribution-zone=bottom-right-clear; slot={slot+1}/4; design={design_name}; board={board_name}; keyword={keyword}; director={director}")
 
 def self_test():
     out_dir = Path("test-output")
     out_dir.mkdir(exist_ok=True)
     signatures = set()
+    test_artwork = Image.new("RGB", (CANVAS_WIDTH, CANVAS_HEIGHT), color=BRAND["navy"])
+    art_draw = ImageDraw.Draw(test_artwork)
+    art_draw.ellipse((520, 250, 980, 850), fill=BRAND["blue"])
     for seed in range(8):
         design = fallback_design(f"Make one small change to your phone habits {seed+1}",
                                  "Notice the trigger. Choose a practical next step.", seed+100)
         signatures.add(design_signature(design))
         target = out_dir / f"v4-self-test-{seed+1}.jpg"
-        render_pin(target, design)
+        render_pin(target, design, artwork=test_artwork)
         with Image.open(target) as im:
             assert im.size == (CANVAS_WIDTH, CANVAS_HEIGHT), im.size
             assert im.format == "JPEG", im.format
@@ -567,8 +680,36 @@ def self_test():
     assert len(signatures) == 8, f"Expected 8 distinct compositions, got {len(signatures)}"
     print(f"PROVIA V4 self-test passed: 8 distinct layouts; locked canvas {CANVAS_WIDTH}x{CANVAS_HEIGHT} ({CANVAS_ASPECT_RATIO}); footer rendered; attribution corner left clear.")
 
+def flux_smoke_test():
+    """Generate exactly one test image; this command does not create payloads or publish Pins."""
+    target_dir = Path("test-output")
+    target_dir.mkdir(exist_ok=True)
+    angle = "A calmer relationship with everyday phone use"
+    headline = "Make room for a more mindful phone routine"
+    supporting = "Pause, then choose"
+    design = fallback_design(headline, supporting, seed=20261217)
+    artwork = generate_flux_artwork(
+        build_flux_art_prompt(angle, headline, supporting, design)
+    )
+    target = target_dir / "flux-smoke-test.jpg"
+    render_pin(target, design, artwork=artwork)
+    with Image.open(target) as image:
+        assert image.size == (CANVAS_WIDTH, CANVAS_HEIGHT), image.size
+        assert image.format == "JPEG", image.format
+        image.verify()
+    print(
+        f"FLUX smoke test passed: one image generated with {FLUX_MODEL_ID}; "
+        f"canvas={CANVAS_WIDTH}x{CANVAS_HEIGHT} ({CANVAS_ASPECT_RATIO}); "
+        f"saved to {target}; no Pinterest payload or publish action was created."
+    )
+
+
 if __name__ == "__main__":
     if "--self-test" in sys.argv:
         self_test()
+    elif "--flux-smoke-test" in sys.argv:
+        flux_smoke_test()
+    elif "--offline-preview" in sys.argv:
+        main(offline_preview=True)
     else:
         main()
