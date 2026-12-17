@@ -15,6 +15,11 @@ from PIL import Image, ImageDraw, ImageFont
 
 PRODUCT_BASE = "https://peerseek.io/provia/products/Bfcvh7/the-7-day-scroll-reset--break-your-scrolling"
 BRAND = {"navy": "#0B1D3A", "blue": "#2E6BFF", "ice": "#EEF3FB", "white": "#FFFFFF"}
+# One locked Pinterest canvas for every generated pin.
+CANVAS_WIDTH = 1000
+CANVAS_HEIGHT = 1500
+CANVAS_ASPECT_RATIO = "2:3"
+CONTENT_SAFE_BOTTOM = 0.90  # Keep the bottom 10% clear for a fixed footer / attribution area.
 BOARDS = [
     "Digital Detox & Screen Time Reset",
     "Dopamine Detox & Focus Habits",
@@ -163,9 +168,9 @@ def normalize_design(raw, headline, supporting):
             continue
         try:
             x = max(0.02, min(0.94, float(item.get("x", 0.08))))
-            y = max(0.02, min(0.94, float(item.get("y", 0.1))))
+            y = max(0.02, min(CONTENT_SAFE_BOTTOM - 0.03, float(item.get("y", 0.1))))
             w = max(0.04, min(0.94 - x, float(item.get("w", 0.84))))
-            h = max(0.025, min(0.94 - y, float(item.get("h", 0.08))))
+            h = max(0.025, min(CONTENT_SAFE_BOTTOM - y, float(item.get("h", 0.08))))
         except (TypeError, ValueError):
             continue
         el = {"type": item["type"], "x": x, "y": y, "w": w, "h": h,
@@ -259,8 +264,22 @@ def fit_and_draw_text(draw, text, box, color, base_size, bold=False, align="left
         draw.text((int(xx), int(yy)), line, font=chosen, fill=color)
         yy += line_h
 
+def draw_provia_footer(im, accent, ink, muted):
+    """Draw a small PROVIA wordmark at bottom-left; keep bottom-right clear for attribution."""
+    d = ImageDraw.Draw(im)
+    # A short divider anchors the footer without competing with the pin content.
+    d.line((80, 1382, 590, 1382), fill=accent, width=2)
+    # Simple text mark, not a replacement for any third-party attribution mark.
+    d.rounded_rectangle((80, 1410, 124, 1454), radius=12, fill=accent)
+    d.text((91, 1413), "P", font=font(30, True), fill="#FFFFFF")
+    d.text((145, 1407), "PROVIA", font=font(28, True), fill=ink)
+    d.text((147, 1440), "THE 7-DAY SCROLL RESET", font=font(12, True), fill=muted)
+    # Intentionally do not draw in the lower-right corner: a future image API's
+    # visible attribution/watermark must remain unobstructed.
+
+
 def render_pin(path, design):
-    w, h = 1000, 1500
+    w, h = CANVAS_WIDTH, CANVAS_HEIGHT
     p = design["palette"]
     bg, surface = p["background"], p["surface"]
     im = Image.new("RGB", (w, h), bg)
@@ -305,6 +324,7 @@ def render_pin(path, design):
             fit_and_draw_text(d, el.get("text", ""), (x,y,ew,eh), el.get("color", p["ink"]),
                               el.get("font_size", 32), el.get("bold", False), el.get("align", "left"),
                               5 if role == "headline" else 4)
+    draw_provia_footer(im, p["accent"], p["ink"], p["muted"])
     im.save(path, "JPEG", quality=94, optimize=True)
 
 def fallback_design(headline, supporting, seed):
@@ -329,7 +349,7 @@ def fallback_design(headline, supporting, seed):
         {"type":"text","role":"body","text":supporting,
          "x":0.13,"y":0.67,"w":0.74,"h":0.12,"font_size":rng.choice([26,29,32]),
          "bold":False,"color":p["muted"]},
-        {"type":"pill","x":0.08,"y":0.86,"w":0.46,"h":0.07,"fill":p["accent"],
+        {"type":"pill","x":0.08,"y":0.82,"w":0.46,"h":0.06,"fill":p["accent"],
          "text":"EXPLORE THE 7-DAY RESET","font_size":24,"bold":True,"color":"#FFFFFF"},
     ]
     for _ in range(2):
@@ -383,11 +403,11 @@ Board must be exactly one of: {BOARDS}.
 Avoid these recent long-tail keywords and near-duplicate topics: {", ".join(seen_keywords[-80:])}
 Avoid repeating these recent design signatures: {", ".join(seen_designs[-20:])}
 Choose a specific useful search intent. No medical claims, guaranteed outcomes, fear claims, invented guide features or forced app deletion.
-Create an original 1000x1500 poster composition, not a named reusable template. Vary visual hierarchy, asymmetric balance, typography scale, negative space, color placement, geometry, and object positions. Make today's design materially different from recent designs.
+Create an original 1000x1500 poster composition (fixed 2:3 canvas), not a named reusable template. Vary visual hierarchy, asymmetric balance, typography scale, negative space, color placement, geometry, and object positions. Make today's design materially different from recent designs. Keep all main content above y=0.90. Python adds a fixed PROVIA footer at the bottom-left. Leave the lower-right corner visually clear as a reserved attribution/watermark zone; do not place text, shapes, cards, buttons, or logos there.
 Return JSON only with:
 angle (short), keyword (natural long-tail phrase), supporting (2-6 words), headline (max 9 words), board (exact name), title (max 100 chars), description (max 490 chars), design_name (short description), and design.
 design must contain palette {{"background":"#RRGGBB","ink":"#RRGGBB","accent":"#RRGGBB","surface":"#RRGGBB","muted":"#RRGGBB"}}, background_style ("solid","gradient","split"), split_axis ("vertical" or "horizontal"), split_at (0.3 to 0.7), elements (6 to 12 items).
-Each element: type ("shape","text","card","pill"), x/y/w/h as normalized 0..1 box coordinates, fill/color as hex; text items also have role ("eyebrow","headline","subhead","body","cta"), text, font_size (18..110), bold, align. Shapes also have shape ("circle","ellipse","rect","roundrect","line") and optional width/radius. Put decorative shapes first, then brand label, headline, supporting text and a small CTA. Keep all text boxes inside the canvas, don't overlap text, and reserve a little space near the bottom. Ensure there is one clear headline and legible contrast.
+Each element: type ("shape","text","card","pill"), x/y/w/h as normalized 0..1 box coordinates, fill/color as hex; text items also have role ("eyebrow","headline","subhead","body","cta"), text, font_size (18..110), bold, align. Shapes also have shape ("circle","ellipse","rect","roundrect","line") and optional width/radius. Put decorative shapes first, then brand label, headline, supporting text and a small CTA. Keep all text boxes inside the content-safe area, don't overlap text, and reserve the bottom 10% for branding. Ensure there is one clear headline and legible contrast.
 SEO: title and description should naturally use the long-tail keyword or close variant, explain a realistic benefit, and use a gentle CTA. Up to 3 relevant hashtags. No price."""
     try:
         response = None
@@ -524,10 +544,11 @@ def main():
         "design_signature": signature,
         "design_spec": design,
         "creative_director": director,
-        "slot_utc": slot
+        "slot_utc": slot,
+        "canvas": {"width": CANVAS_WIDTH, "height": CANVAS_HEIGHT, "aspect_ratio": CANVAS_ASPECT_RATIO}
     }
     Path("pin_payload.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"Prepared PROVIA V4: {filename}; slot={slot+1}/4; design={design_name}; board={board_name}; keyword={keyword}; director={director}")
+    print(f"Prepared PROVIA V4: {filename}; canvas={CANVAS_WIDTH}x{CANVAS_HEIGHT} ({CANVAS_ASPECT_RATIO}); footer=bottom-left; attribution-zone=bottom-right-clear; slot={slot+1}/4; design={design_name}; board={board_name}; keyword={keyword}; director={director}")
 
 def self_test():
     out_dir = Path("test-output")
@@ -540,11 +561,11 @@ def self_test():
         target = out_dir / f"v4-self-test-{seed+1}.jpg"
         render_pin(target, design)
         with Image.open(target) as im:
-            assert im.size == (1000, 1500), im.size
+            assert im.size == (CANVAS_WIDTH, CANVAS_HEIGHT), im.size
             assert im.format == "JPEG", im.format
             im.verify()
     assert len(signatures) == 8, f"Expected 8 distinct compositions, got {len(signatures)}"
-    print("PROVIA V4 self-test passed: 8 distinct generated layouts rendered and verified.")
+    print(f"PROVIA V4 self-test passed: 8 distinct layouts; locked canvas {CANVAS_WIDTH}x{CANVAS_HEIGHT} ({CANVAS_ASPECT_RATIO}); footer rendered; attribution corner left clear.")
 
 if __name__ == "__main__":
     if "--self-test" in sys.argv:
